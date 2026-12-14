@@ -696,3 +696,42 @@ hardal_test(
 		}
 	}
 );
+
+hardal_test(
+	'only a successful matching form add is consumed once in the submitting session',
+	static function () {
+		hardal_test_set_option( hardal_test_ready_woo_settings() );
+		$module  = new Hardal_Analytics_WooCommerce_Module();
+		$cart    = new Hardal_Analytics_Test_Cart();
+		$session = new Hardal_Test_Woo_Session();
+		$GLOBALS['hardal_test']['woocommerce'] = (object) array( 'cart' => $cart, 'session' => $session );
+		$product = new Hardal_Analytics_Test_Product();
+		$product->id = 43;
+		$cart->lines['key'] = array( 'data' => $product, 'product_id' => 42, 'variation_id' => 43, 'quantity' => 5 );
+		$request = $_REQUEST;
+		try {
+			$_REQUEST = array( 'hardal_form_add' => 'rejected' );
+			$module->ajax_session();
+			hardal_assert_same( array(), $GLOBALS['hardal_test']['json']['events'] );
+
+			$_REQUEST = array( 'hardal_form_add' => 'accepted', 'add-to-cart' => '42', 'variation_id' => '44' );
+			$module->capture_form_add( 'key', 42, 2, 43 );
+			$module->ajax_session();
+			hardal_assert_same( array(), $GLOBALS['hardal_test']['json']['events'] );
+			$_REQUEST['variation_id'] = '43';
+			$module->capture_form_add( 'key', 42, 2, 43 );
+			$_REQUEST = array( 'hardal_form_add' => 'accepted' );
+			WC()->session = new Hardal_Test_Woo_Session();
+			$module->ajax_session();
+			hardal_assert_same( array(), $GLOBALS['hardal_test']['json']['events'] );
+			WC()->session = $session;
+			$module->ajax_session();
+			$expected = Hardal_Analytics_WooCommerce_Items::add_to_cart( $product, 2, '' );
+			hardal_assert_same( array( array( 'event' => 'add_to_cart', 'payload' => $expected ) ), $GLOBALS['hardal_test']['json']['events'] );
+			$module->ajax_session();
+			hardal_assert_same( array(), $GLOBALS['hardal_test']['json']['events'] );
+		} finally {
+			$_REQUEST = $request;
+		}
+	}
+);

@@ -333,16 +333,8 @@
 		}
 
 		bindProductForm(doc, win, queue);
-		replayStoredAdds(win, fetchImpl, home, queue);
 	}
 
-	/**
-	 * @param {Document} doc
-	 * @param {Function} fetchImpl
-	 * @param {string} home
-	 * @param {Object} queue
-	 * @return {void}
-	 */
 	function bindProductForm(doc, win, queue) {
 		if (!doc.querySelector) {
 			return;
@@ -356,85 +348,37 @@
 			if (button && button.className && button.className.indexOf('ajax_add_to_cart') !== -1) {
 				return;
 			}
-			var productId = fieldValue(form, 'product_id') || fieldValue(form, 'add-to-cart');
-			var variationId = fieldValue(form, 'variation_id');
-			var quantity = fieldValue(form, 'quantity') || '1';
-			if (!productId) {
+			// Correlate the navigation with WooCommerce's successful add hook.
+			var token = Date.now().toString(36) + Math.random().toString(36).slice(2);
+			try {
+				win.sessionStorage.setItem(STORAGE_KEY, token);
+			} catch (err) {
 				return;
 			}
-			var params = { product_id: productId, quantity: quantity };
-			if (variationId && variationId !== '0') {
-				params.variation_id = variationId;
+			var field = form.querySelector('[name="hardal_form_add"]');
+			if (!field) {
+				field = doc.createElement('input');
+				field.type = 'hidden';
+				field.name = 'hardal_form_add';
+				form.appendChild(field);
 			}
-			// The form navigates away. The next public page replays this once.
-			rememberAdd(win, params);
+			field.value = token;
 			queue.flush();
 		});
 	}
 
-	function rememberAdd(win, params) {
-		var storage = win.sessionStorage;
-		if (!storage || typeof storage.getItem !== 'function') {
-			return;
-		}
-		var list = [];
+	function takeFormToken(win) {
 		try {
-			list = JSON.parse(storage.getItem(STORAGE_KEY) || '[]');
+			var token = win.sessionStorage && win.sessionStorage.getItem(STORAGE_KEY);
+			if (token) {
+				win.sessionStorage.removeItem(STORAGE_KEY);
+				// Ignore the legacy queue of unconfirmed product details.
+				return /^[a-z0-9]{1,32}$/.test(token) ? token : '';
+			}
 		} catch (err) {
-			list = [];
+			// Storage may be disabled.
 		}
-		if (!list || !list.length) {
-			list = [];
-		}
-		list.push(params);
-		storage.setItem(STORAGE_KEY, JSON.stringify(list));
-	}
-
-	/**
-	 * @param {Element} form
-	 * @param {string} name
-	 * @return {string}
-	 */
-	function fieldValue(form, name) {
-		if (!form.querySelector) {
-			return '';
-		}
-		var field = form.querySelector('[name="' + name + '"]');
-		if (!field) {
-			return '';
-		}
-		return field.value || field.getAttribute('value') || '';
-	}
-
-	/**
-	 * @param {Window} win
-	 * @param {Function} fetchImpl
-	 * @param {string} home
-	 * @param {Object} queue
-	 * @return {void}
-	 */
-	function replayStoredAdds(win, fetchImpl, home, queue) {
-		var storage = win.sessionStorage;
-		if (!storage || typeof storage.getItem !== 'function') {
-			return;
-		}
-		var raw = storage.getItem(STORAGE_KEY);
-		if (!raw) {
-			return;
-		}
-		var list = [];
-		try {
-			list = JSON.parse(raw);
-		} catch (err) {
-			list = [];
-		}
-		storage.removeItem(STORAGE_KEY);
-		if (!list || !list.length) {
-			return;
-		}
-		for (var i = 0; i < list.length; i++) {
-			requestEvent(fetchImpl, wcAjaxUrl(home, 'hardal_analytics_add_to_cart', list[i]), queue);
-		}
+		return '';
 	}
 
 	/**
@@ -532,7 +476,10 @@
 				while (node && node !== doc) {
 					if (node.tagName === 'A' && node.className && node.className.indexOf('remove') !== -1) {
 						var href = node.getAttribute('href') || '';
-						var key = queryValue(href, 'remove_item') || attr(node, 'data-cart_item_key');
+						var query = href.split('#')[0];
+						var start = query.indexOf('?');
+						var params = new URLSearchParams(start < 0 ? '' : query.slice(start + 1));
+						var key = params.get('remove_item') || attr(node, 'data-cart_item_key');
 						if (key) {
 							onRemoveFromCart(win, doc, queue, key, settings);
 						}
@@ -637,7 +584,9 @@
 		var fetchImpl = settings.fetch || (win && win.fetch ? win.fetch.bind(win) : null);
 		var home = settings.homeUrl || homeUrl(doc);
 		var admin = attr(doc.currentScript, 'data-hardal-admin-ajax');
-		var url = admin ? admin + '?action=hardal_analytics_session' : wcAjaxUrl(home, 'hardal_analytics_session', {});
+		var url = admin ? admin + '?action=hardal_analytics_session' : wcAjaxUrl(home, 'hardal_analytics_session', {
+			hardal_form_add: commerceEnabled ? takeFormToken(win) : ''
+		});
 		return requestJson(fetchImpl, url, function (data) {
 			if (!data) {
 				return;

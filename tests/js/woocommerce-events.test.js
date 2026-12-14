@@ -346,3 +346,55 @@ test('a re-added Blocks line can be removed again after a bridged classic remova
 	await settle();
 	assert.deepEqual(tracked.map(([name]) => name), ['remove_from_cart', 'add_to_cart', 'remove_from_cart']);
 });
+
+test('classic remove links read absolute and relative URLs and fall back to the cart key', async () => {
+	const { win, doc, emit, requests } = storefront();
+	mount(win, doc);
+	for (const href of ['https://example.com/cart/?remove_item=abc123&_wpnonce=nonce', '/cart/?remove_item=relative#cart', '/cart/#?remove_item=ignored']) {
+		emit('click', { target: { tagName: 'A', className: 'remove', ...button({ href, 'data-cart_item_key': 'fallback' }) } });
+	}
+	await settle();
+	assert.deepEqual(requests.map(url => url.searchParams.get('cart_item_key')).filter(Boolean), ['abc123', 'relative', 'fallback']);
+});
+
+for (const accepted of [false, true]) {
+	test(accepted ? 'confirmed form add tracks once across navigations' : 'rejected form add never tracks', async () => {
+		const storage = new Map();
+		const sessionStorage = {
+			getItem: key => storage.get(key),
+			setItem: (key, value) => storage.set(key, value),
+			removeItem: key => storage.delete(key)
+		};
+		const page = storefront();
+		page.win.sessionStorage = sessionStorage;
+		let submit, field;
+		const form = {
+			querySelector: selector => selector === '[name="add-to-cart"]' ? { value: '42' } : null,
+			addEventListener: (name, fn) => { if (name === 'submit') submit = fn; },
+			appendChild: input => { field = input; }
+		};
+		const query = page.doc.querySelector;
+		page.doc.querySelector = selector => selector === 'form.cart' ? form : query(selector);
+		page.doc.createElement = () => ({});
+		mount(page.win, page.doc);
+		submit();
+		await settle();
+		assert.ok(field.value);
+		assert.equal(field.name, 'hardal_form_add');
+		assert.deepEqual(page.tracked, []);
+		const payload = { currency: 'USD', value: 20, items: [{ item_id: '42', quantity: 2, price: 10 }] };
+		const next = storefront({ events: accepted ? [{ event: 'add_to_cart', payload }] : [] });
+		next.win.sessionStorage = sessionStorage;
+		mount(next.win, next.doc);
+		await settle();
+		assert.equal(next.requests.length, 1);
+		assert.equal(next.requests[0].searchParams.get('hardal_form_add'), field.value);
+		assert.deepEqual(next.tracked, accepted ? [['add_to_cart', payload]] : []);
+		const reload = storefront();
+		reload.win.sessionStorage = sessionStorage;
+		mount(reload.win, reload.doc);
+		await settle();
+		assert.equal(reload.requests[0].searchParams.has('hardal_form_add'), false);
+		assert.deepEqual(reload.tracked, []);
+	});
+}

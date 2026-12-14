@@ -98,6 +98,7 @@ class Hardal_Analytics_WooCommerce_Module implements Hardal_Analytics_Module {
 
 		add_action( 'woocommerce_remove_cart_item', array( $this, 'capture_removal' ), 10, 2 );
 		add_action( 'woocommerce_add_to_cart', array( $this, 'reset_removal' ) );
+		add_action( 'woocommerce_add_to_cart', array( $this, 'capture_form_add' ), 10, 4 );
 		add_action( 'woocommerce_cart_item_restored', array( $this, 'reset_removal' ) );
 
 		// WooCommerce names these wc-ajax hooks. They are not Hardal hooks.
@@ -611,6 +612,68 @@ class Hardal_Analytics_WooCommerce_Module implements Hardal_Analytics_Module {
 	}
 
 	/**
+	 * Confirm only the submitted product, excluding AJAX and Store API adds.
+	 *
+	 * @param string $key          Cart line key.
+	 * @param int    $product_id   Product ID.
+	 * @param int    $quantity     Added quantity.
+	 * @param int    $variation_id Variation ID.
+	 * @return void
+	 */
+	public function capture_form_add( $key, $product_id, $quantity, $variation_id ) {
+		if ( wp_doing_ajax() || ( defined( 'REST_REQUEST' ) && REST_REQUEST ) || ! isset( WC()->session, WC()->cart ) ) {
+			return;
+		}
+		$token = $this->request_value( 'hardal_form_add' );
+		if ( ! preg_match( '/^[a-z0-9]{1,32}$/', $token ) || ! $this->endpoint_settings_allow() ) {
+			return;
+		}
+		if ( (int) $this->request_value( 'add-to-cart' ) !== (int) $product_id || (int) $this->request_value( 'variation_id' ) !== (int) $variation_id ) {
+			return;
+		}
+		$product = WC()->cart->get_cart()[ $key ]['data'] ?? null;
+		if ( ! $product ) {
+			return;
+		}
+		$pending           = WC()->session->get( 'hardal_form_adds', array() );
+		$pending[ $token ] = array(
+			'expires' => time() + 300,
+			'payload' => Hardal_Analytics_WooCommerce_Items::add_to_cart( $product, $quantity, Hardal_Analytics_WooCommerce_Items::store_currency() ),
+		);
+		WC()->session->set( 'hardal_form_adds', array_slice( $pending, -20, null, true ) );
+	}
+
+	/**
+	 * Consume this navigation's confirmation and discard expired entries.
+	 *
+	 * @return array|null
+	 */
+	private function consume_form_add() {
+		if ( ! $this->endpoint_settings_allow() || ! isset( WC()->session ) ) {
+			return null;
+		}
+		$pending = WC()->session->get( 'hardal_form_adds', array() );
+		if ( ! $pending ) {
+			return null;
+		}
+		$token   = $this->request_value( 'hardal_form_add' );
+		$payload = null;
+		$count   = count( $pending );
+		foreach ( $pending as $key => $entry ) {
+			if ( $entry['expires'] <= time() ) {
+				unset( $pending[ $key ] );
+			} elseif ( (string) $key === $token ) {
+				$payload = $entry['payload'];
+				unset( $pending[ $key ] );
+			}
+		}
+		if ( count( $pending ) !== $count ) {
+			WC()->session->set( 'hardal_form_adds', $pending );
+		}
+		return $payload;
+	}
+
+	/**
 	 * JSON session: consented identify traits and one-time login or signup events.
 	 *
 	 * Identity is returned only to the authenticated request. It is never printed
@@ -637,6 +700,13 @@ class Hardal_Analytics_WooCommerce_Module implements Hardal_Analytics_Module {
 			if ( $this->identify_allowed() ) {
 				$identify = self::identity_for_user( $user_id );
 			}
+		}
+		$add = $this->consume_form_add();
+		if ( $add ) {
+			$events[] = array(
+				'event'   => 'add_to_cart',
+				'payload' => $add,
+			);
 		}
 		wp_send_json_success(
 			array(
