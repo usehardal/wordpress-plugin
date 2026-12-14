@@ -12,7 +12,7 @@
  */
 function hardal_test_expected_tag( $auto, $spa ) {
 	return sprintf(
-		'<script async src="https://analytics.example.com/tracker.js" data-tenant-id="tenant" data-source-id="source" data-auto-track="%s" data-spa="%s"></script>',
+		'<script async src="https://analytics.example.com/tracker.js" data-tenant-id="550e8400-e29b-41d4-a716-446655440000" data-source-id="661f9511-f3ac-4d4c-995b-cbfbcb724111" data-auto-track="%s" data-spa="%s"></script>',
 		$auto ? 'true' : 'false',
 		$spa ? 'true' : 'false'
 	);
@@ -24,8 +24,8 @@ function hardal_test_expected_tag( $auto, $spa ) {
 function hardal_test_ready_settings() {
 	return array(
 		'tracking_domain' => 'https://analytics.example.com',
-		'tenant_id'       => 'tenant',
-		'source_id'       => 'source',
+		'tenant_id'       => '550e8400-e29b-41d4-a716-446655440000',
+		'source_id'       => '661f9511-f3ac-4d4c-995b-cbfbcb724111',
 		'auto_track'      => true,
 		'spa'             => true,
 	);

@@ -108,15 +108,11 @@ hardal_test(
 );
 
 hardal_test(
-	'identifiers accept slugs and uuids and reject everything else',
+	'identifiers accept collector UUIDs and reject everything else',
 	static function () {
 		$valid = array(
-			'tenant',
-			'a',
-			'a.b_c-1',
 			'550e8400-e29b-41d4-a716-446655440000',
-			' tenant ',
-			str_repeat( 'a', 128 ),
+			' 550E8400-E29B-41D4-A716-446655440000 ',
 		);
 		foreach ( $valid as $input ) {
 			$result = Hardal_Analytics_Validator::sanitize_identifier( $input, 'tenant' );
@@ -125,6 +121,13 @@ hardal_test(
 		}
 
 		$invalid = array(
+			'tenant',
+			'source',
+			'a',
+			'a.b_c-1',
+			'550e8400-e29b-71d4-a716-446655440000',
+			'550e8400-e29b-41d4-c716-446655440000',
+			str_repeat( 'a', 128 ),
 			'',
 			'   ',
 			'ab cd',
@@ -151,7 +154,7 @@ hardal_test(
 			Hardal_Analytics_Validator::sanitize_identifier( '', 'source' )['message']
 		);
 		hardal_assert_contains(
-			'Source ID can only contain',
+			'Source ID must be a UUID',
 			Hardal_Analytics_Validator::sanitize_identifier( 'bad id', 'source' )['message']
 		);
 	}
@@ -163,8 +166,8 @@ hardal_test(
 		$resolved = Hardal_Analytics_Validator::resolve(
 			array(
 				'tracking_domain' => 'http://analytics.example.com/tracker.js',
-				'tenant_id'       => 'tenant',
-				'source_id'       => 'source',
+				'tenant_id'       => '550e8400-e29b-41d4-a716-446655440000',
+				'source_id'       => '661f9511-f3ac-4d4c-995b-cbfbcb724111',
 			)
 		);
 		hardal_assert_same( 'https://analytics.example.com', $resolved['tracking_domain'] );
@@ -174,8 +177,8 @@ hardal_test(
 		$off = Hardal_Analytics_Validator::resolve(
 			array(
 				'tracking_domain' => 'https://analytics.example.com',
-				'tenant_id'       => 'tenant',
-				'source_id'       => 'source',
+				'tenant_id'       => '550e8400-e29b-41d4-a716-446655440000',
+				'source_id'       => '661f9511-f3ac-4d4c-995b-cbfbcb724111',
 				'auto_track'      => false,
 				'spa'             => '0',
 			)
@@ -189,8 +192,8 @@ hardal_test(
 			Hardal_Analytics_Validator::resolve(
 				array(
 					'tracking_domain' => 'ftp://analytics.example.com',
-					'tenant_id'       => 'tenant',
-					'source_id'       => 'source',
+					'tenant_id'       => '550e8400-e29b-41d4-a716-446655440000',
+					'source_id'       => '661f9511-f3ac-4d4c-995b-cbfbcb724111',
 				)
 			)
 		);
@@ -213,8 +216,8 @@ hardal_test(
 		$ready = Hardal_Analytics_Validator::problems(
 			array(
 				'tracking_domain' => 'http://analytics.example.com/',
-				'tenant_id'       => 'tenant',
-				'source_id'       => 'source',
+				'tenant_id'       => '550e8400-e29b-41d4-a716-446655440000',
+				'source_id'       => '661f9511-f3ac-4d4c-995b-cbfbcb724111',
 			)
 		);
 		hardal_assert_same( array(), $ready );

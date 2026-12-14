@@ -25,12 +25,11 @@ class Hardal_Analytics_Validator {
 	const DOMAIN_MAX_LENGTH = 300;
 
 	/**
-	 * Maximum accepted length of a tenant or source id.
+	 * UUID versions and variant accepted by Virgo ingestion.
 	 *
-	 * @since 1.0.0
-	 * @var int
+	 * @var string
 	 */
-	const ID_MAX_LENGTH = 128;
+	const UUID_PATTERN = '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}';
 
 	/**
 	 * Normalize a tracking domain to `https://host[:port]`.
@@ -137,8 +136,8 @@ class Hardal_Analytics_Validator {
 			? __( 'Source ID is required.', 'hardal-analytics' )
 			: __( 'Tenant ID is required.', 'hardal-analytics' );
 		$invalid  = 'source' === $field
-			? __( 'Source ID can only contain letters, numbers, dots, underscores, and hyphens, and must start with a letter or number.', 'hardal-analytics' )
-			: __( 'Tenant ID can only contain letters, numbers, dots, underscores, and hyphens, and must start with a letter or number.', 'hardal-analytics' );
+			? __( 'Source ID must be a UUID from Hardal Setup.', 'hardal-analytics' )
+			: __( 'Tenant ID must be a UUID from Hardal Setup.', 'hardal-analytics' );
 
 		if ( is_array( $input ) || is_object( $input ) ) {
 			return self::failure( $invalid );
@@ -149,20 +148,11 @@ class Hardal_Analytics_Validator {
 			return self::failure( $required );
 		}
 
-		$value = $original;
-		if ( function_exists( 'sanitize_text_field' ) ) {
-			$value = sanitize_text_field( $original );
-			if ( $value !== $original ) {
-				return self::failure( $invalid );
-			}
-		}
-
-		$pattern = '/^[A-Za-z0-9][A-Za-z0-9._-]{0,' . ( self::ID_MAX_LENGTH - 1 ) . '}$/';
-		if ( ! preg_match( $pattern, $value ) ) {
+		if ( ! preg_match( '/^' . self::UUID_PATTERN . '$/D', $original ) ) {
 			return self::failure( $invalid );
 		}
 
-		return self::success( $value, false );
+		return self::success( $original, false );
 	}
 
 	/**

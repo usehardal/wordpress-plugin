@@ -22,6 +22,6 @@
     "lint": "phpcs",
     "lint:fix": "phpcbf",
     "test": "php tests/run.php",
-    "test:js": "node --test tests/js/consent-bridge.test.js"
+    "test:js": "node --test tests/js/*.test.js"
   }
 }

@@ -43,8 +43,8 @@ function hardal_test_store_valid_settings() {
 	hardal_test_set_option(
 		array(
 			'tracking_domain' => 'https://analytics.example.com',
-			'tenant_id'       => 'tenant',
-			'source_id'       => 'source',
+			'tenant_id'       => '550e8400-e29b-41d4-a716-446655440000',
+			'source_id'       => '661f9511-f3ac-4d4c-995b-cbfbcb724111',
 			'auto_track'      => true,
 			'spa'             => false,
 		)
@@ -66,7 +66,7 @@ hardal_test(
 
 		$registered = $GLOBALS['hardal_test']['registered_scripts']['hardal-analytics-tracker'];
 		hardal_assert_same( 'https://analytics.example.com/tracker.js', $registered['src'] );
-		hardal_assert_same( '1.2.0', $registered['ver'] );
+		hardal_assert_same( '1.3.0', $registered['ver'] );
 		hardal_assert_false( $registered['in_footer'] );
 		hardal_assert_same( 'async', $GLOBALS['hardal_test']['script_data'][0]['value'] );
 
@@ -76,7 +76,7 @@ hardal_test(
 			'https://analytics.example.com/tracker.js?ver=6.7'
 		);
 		hardal_assert_same(
-			'<script async src="https://analytics.example.com/tracker.js" data-tenant-id="tenant" data-source-id="source" data-auto-track="true" data-spa="false"></script>' . "\n",
+			'<script async src="https://analytics.example.com/tracker.js" data-tenant-id="550e8400-e29b-41d4-a716-446655440000" data-source-id="661f9511-f3ac-4d4c-995b-cbfbcb724111" data-auto-track="true" data-spa="false"></script>' . "\n",
 			$tag
 		);
 		hardal_assert_same( 1, substr_count( $tag, '<script' ) );
@@ -131,7 +131,7 @@ hardal_test(
 			if ( 'hardal-analytics-consent' === $script['handle'] ) {
 				hardal_assert_contains( 'assets/js/consent-bridge.js', $script['src'] );
 				hardal_assert_false( $script['in_footer'] );
-				hardal_assert_same( '1.2.0', $script['ver'] );
+				hardal_assert_same( '1.3.0', $script['ver'] );
 			}
 		}
 		hardal_assert_same(
@@ -140,6 +140,8 @@ hardal_test(
 		);
 
 		$tag = $plugin->filter_tracker_script_tag( 'generated', 'hardal-analytics-tracker', 'https://analytics.example.com/tracker.js' );
+		hardal_assert_contains( 'data-hardal-src="https://analytics.example.com/tracker.js"', $tag );
+		hardal_assert_not_contains( ' src=', $tag );
 		hardal_assert_not_contains( 'granted', $tag );
 		hardal_assert_not_contains( 'consent-bridge', $tag );
 	}
@@ -220,8 +222,8 @@ hardal_test(
 		}
 		$main = file_get_contents( HARDAL_ANALYTICS_PATH . 'hardal-analytics.php' );
 		hardal_assert_not_contains( 'register_deactivation_hook', $main );
-		hardal_assert_contains( "define( 'HARDAL_ANALYTICS_VERSION', '1.2.0' )", $main );
-		hardal_assert_contains( 'Version:           1.2.0', $main );
+		hardal_assert_contains( "define( 'HARDAL_ANALYTICS_VERSION', '1.3.0' )", $main );
+		hardal_assert_contains( 'Version:           1.3.0', $main );
 		hardal_assert_contains( 'Requires at least: 6.7', $main );
 		hardal_assert_contains( 'Requires PHP:      7.4', $main );
 		hardal_assert_contains( 'GPL-2.0-or-later', $main );

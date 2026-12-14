@@ -179,7 +179,7 @@ class Hardal_Analytics_Settings {
 	/**
 	 * Sanitize a settings submission.
 	 *
-	 * Invalid required fields are rejected and the previous saved value is kept.
+	 * Keep the previous destination together if any required field is invalid.
 	 * WordPress calls this from options.php after the settings nonce is verified.
 	 *
 	 * @since 1.0.0
@@ -210,7 +210,7 @@ class Hardal_Analytics_Settings {
 			return $previous;
 		}
 
-		$clean                        = self::defaults();
+		$clean                        = $previous;
 		$clean['auto_track']          = self::checkbox_enabled( $input, 'auto_track' );
 		$clean['spa']                 = self::checkbox_enabled( $input, 'spa' );
 		$clean['woocommerce_enabled'] = self::checkbox_enabled( $input, 'woocommerce_enabled' );
@@ -218,36 +218,26 @@ class Hardal_Analytics_Settings {
 
 		$domain_raw = isset( $input['tracking_domain'] ) && is_string( $input['tracking_domain'] ) ? $input['tracking_domain'] : '';
 		$domain     = Hardal_Analytics_Validator::normalize_domain( $domain_raw );
-		if ( ! $domain['valid'] ) {
-			add_settings_error( self::OPTION, 'hardal_analytics_domain', $domain['message'], 'error' );
-			$clean['tracking_domain'] = $previous['tracking_domain'];
-		} else {
+		$tenant     = Hardal_Analytics_Validator::sanitize_identifier( $input['tenant_id'] ?? '', 'tenant' );
+		$source     = Hardal_Analytics_Validator::sanitize_identifier( $input['source_id'] ?? '', 'source' );
+
+		if ( is_multisite() && ! current_user_can( 'unfiltered_html' ) && $domain_raw !== $previous['tracking_domain'] ) {
+			add_settings_error( self::OPTION, 'hardal_analytics_domain_forbidden', self::domain_notice(), 'error' );
+			return $clean;
+		}
+
+		foreach ( compact( 'domain', 'tenant', 'source' ) as $field => $result ) {
+			if ( ! $result['valid'] ) {
+				add_settings_error( self::OPTION, 'hardal_analytics_' . $field, $result['message'], 'error' );
+			}
+		}
+		if ( $domain['valid'] && $tenant['valid'] && $source['valid'] ) {
 			$clean['tracking_domain'] = $domain['value'];
+			$clean['tenant_id']       = $tenant['value'];
+			$clean['source_id']       = $source['value'];
 			if ( $domain['normalized'] ) {
 				self::notify_domain_normalized( $domain_raw, $domain['value'] );
 			}
-		}
-
-		$tenant = Hardal_Analytics_Validator::sanitize_identifier(
-			isset( $input['tenant_id'] ) ? $input['tenant_id'] : '',
-			'tenant'
-		);
-		if ( ! $tenant['valid'] ) {
-			add_settings_error( self::OPTION, 'hardal_analytics_tenant', $tenant['message'], 'error' );
-			$clean['tenant_id'] = $previous['tenant_id'];
-		} else {
-			$clean['tenant_id'] = $tenant['value'];
-		}
-
-		$source = Hardal_Analytics_Validator::sanitize_identifier(
-			isset( $input['source_id'] ) ? $input['source_id'] : '',
-			'source'
-		);
-		if ( ! $source['valid'] ) {
-			add_settings_error( self::OPTION, 'hardal_analytics_source', $source['message'], 'error' );
-			$clean['source_id'] = $previous['source_id'];
-		} else {
-			$clean['source_id'] = $source['value'];
 		}
 
 		return $clean;
@@ -319,6 +309,15 @@ class Hardal_Analytics_Settings {
 	}
 
 	/**
+	 * Explain the multisite script permission.
+	 *
+	 * @return string
+	 */
+	private static function domain_notice() {
+		return __( 'Changing the tracking domain on multisite requires the unfiltered_html capability. Ask a network administrator to update it.', 'hardal-analytics' );
+	}
+
+	/**
 	 * Tracking domain field.
 	 *
 	 * @since 1.0.0
@@ -327,7 +326,11 @@ class Hardal_Analytics_Settings {
 	 */
 	public static function field_tracking_domain() {
 		$settings = self::get();
-		echo '<input type="url" class="regular-text hardal-analytics-field" id="hardal-analytics-tracking-domain" name="' . esc_attr( self::OPTION ) . '[tracking_domain]" value="' . esc_attr( $settings['tracking_domain'] ) . '" placeholder="' . esc_attr( 'https://analytics.example.com' ) . '" spellcheck="false" autocapitalize="off" autocomplete="off" required="required" aria-describedby="hardal-analytics-tracking-domain-description" />';
+		$locked   = is_multisite() && ! current_user_can( 'unfiltered_html' );
+		if ( $locked ) {
+			echo '<div class="notice notice-warning inline"><p>' . esc_html( self::domain_notice() ) . '</p></div>';
+		}
+		echo '<input type="url" ' . ( $locked ? 'readonly="readonly" ' : '' ) . 'class="regular-text hardal-analytics-field" id="hardal-analytics-tracking-domain" name="' . esc_attr( self::OPTION ) . '[tracking_domain]" value="' . esc_attr( $settings['tracking_domain'] ) . '" placeholder="' . esc_attr( 'https://analytics.example.com' ) . '" spellcheck="false" autocapitalize="off" autocomplete="off" required="required" aria-describedby="hardal-analytics-tracking-domain-description" />';
 		echo '<p class="description" id="hardal-analytics-tracking-domain-description">';
 		echo esc_html__( 'HTTPS origin only, for example https://analytics.example.com. http://, a trailing slash, and a path are normalized. Other schemes, invalid hosts, query strings, and fragments are rejected.', 'hardal-analytics' );
 		echo '</p>';
@@ -344,7 +347,7 @@ class Hardal_Analytics_Settings {
 		self::render_identifier_field(
 			'tenant_id',
 			'hardal-analytics-tenant-id',
-			__( 'Letters, numbers, dots, underscores, and hyphens only.', 'hardal-analytics' )
+			__( 'Enter the 36-character UUID from Hardal Setup.', 'hardal-analytics' )
 		);
 	}
 
@@ -359,7 +362,7 @@ class Hardal_Analytics_Settings {
 		self::render_identifier_field(
 			'source_id',
 			'hardal-analytics-source-id',
-			__( 'Letters, numbers, dots, underscores, and hyphens only.', 'hardal-analytics' )
+			__( 'Enter the 36-character UUID from Hardal Setup.', 'hardal-analytics' )
 		);
 	}
 
@@ -404,7 +407,7 @@ class Hardal_Analytics_Settings {
 	 */
 	public static function render_woocommerce_section() {
 		echo '<p>';
-		echo esc_html__( 'When WooCommerce is active, Hardal can send view_item, add_to_cart, begin_checkout, and purchase. The switch defaults to on, including for sites that saved settings before this option existed. Turn it off if a tag manager already sends these events.', 'hardal-analytics' );
+		echo esc_html__( 'Store events are on by default when WooCommerce is active. Turn them off if a tag manager already sends these events.', 'hardal-analytics' );
 		echo '</p>';
 	}
 
@@ -420,7 +423,7 @@ class Hardal_Analytics_Settings {
 			'woocommerce_enabled',
 			'hardal-analytics-woocommerce-enabled',
 			__( 'Send the standard store events, including cart, checkout, purchase, login, and sign up.', 'hardal-analytics' ),
-			__( 'Events are sent only on the public site, and only after the tracker tag is printed. A purchase is sent once per order.', 'hardal-analytics' )
+			__( 'Events are sent on the public site after the tracker loads. WooCommerce marks each order when it serves the purchase details.', 'hardal-analytics' )
 		);
 	}
 
@@ -614,7 +617,7 @@ class Hardal_Analytics_Settings {
 		$settings = self::get();
 		$value    = isset( $settings[ $key ] ) ? (string) $settings[ $key ] : '';
 
-		echo '<input type="text" class="regular-text hardal-analytics-field" id="' . esc_attr( $id ) . '" name="' . esc_attr( self::OPTION . '[' . $key . ']' ) . '" value="' . esc_attr( $value ) . '" maxlength="128" spellcheck="false" autocapitalize="off" autocomplete="off" required="required" pattern="[A-Za-z0-9][A-Za-z0-9._-]{0,127}" aria-describedby="' . esc_attr( $id ) . '-description" />';
+		echo '<input type="text" class="regular-text hardal-analytics-field" id="' . esc_attr( $id ) . '" name="' . esc_attr( self::OPTION . '[' . $key . ']' ) . '" value="' . esc_attr( $value ) . '" maxlength="36" spellcheck="false" autocapitalize="off" autocomplete="off" required="required" pattern="' . esc_attr( Hardal_Analytics_Validator::UUID_PATTERN ) . '" aria-describedby="' . esc_attr( $id ) . '-description" />';
 		echo '<p class="description" id="' . esc_attr( $id ) . '-description">' . esc_html( $description ) . '</p>';
 	}
 

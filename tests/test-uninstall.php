@@ -45,7 +45,7 @@ hardal_test(
 		if ( ! defined( 'WP_UNINSTALL_PLUGIN' ) ) {
 			define( 'WP_UNINSTALL_PLUGIN', true );
 		}
-		hardal_test_set_option( array( 'tenant_id' => 'tenant' ) );
+		hardal_test_set_option( array( 'tenant_id' => '550e8400-e29b-41d4-a716-446655440000' ) );
 		require HARDAL_ANALYTICS_PATH . 'uninstall.php';
 		hardal_assert_contains( 'hardal_analytics_settings', implode( ' ', $GLOBALS['hardal_test']['deleted_options'] ) );
 
@@ -67,7 +67,7 @@ hardal_test(
 		$readme  = file_get_contents( HARDAL_ANALYTICS_PATH . 'readme.txt' );
 		$license = file_get_contents( HARDAL_ANALYTICS_PATH . 'LICENSE' );
 		hardal_assert_contains( '=== Hardal Analytics ===', $readme );
-		hardal_assert_contains( 'Stable tag: 1.2.0', $readme );
+		hardal_assert_contains( 'Stable tag: 1.3.0', $readme );
 		hardal_assert_contains( 'Requires at least: 6.7', $readme );
 		hardal_assert_contains( 'Tested up to: 7.2', $readme );
 		hardal_assert_contains( 'Requires PHP: 7.4', $readme );

@@ -16,7 +16,7 @@ class Hardal_Analytics_Test_Product {
 	/** @var string */
 	public $sku = '';
 	/** @var string */
-	public $name = '';
+	public $name = 'Product';
 	/** @var float */
 	public $price = 0;
 	/** @var string */
@@ -29,11 +29,6 @@ class Hardal_Analytics_Test_Product {
 	public $catalog_visibility = 'visible';
 	/** @var int */
 	public $parent_id = 0;
-	/** @var object|null */
-	public $parent = null;
-	/** @var array<string,array<int,string>> */
-	public $terms = array();
-
 	/** @return int */
 	public function get_id() {
 		return $this->id;
@@ -51,7 +46,7 @@ class Hardal_Analytics_Test_Product {
 		return $this->catalog_visibility;
 	}
 	/** @return string */
-	public function get_sku() {
+	public function get_sku( $context = 'view' ) {
 		return $this->sku;
 	}
 	/** @return string */
@@ -73,17 +68,11 @@ class Hardal_Analytics_Test_Product {
 	public function get_parent_id() {
 		return $this->parent_id;
 	}
-	/** @return object|null */
-	public function get_hardal_parent() {
-		return $this->parent;
-	}
-	/**
-	 * @param string $taxonomy Taxonomy.
-	 * @return array<int,string>
-	 */
-	public function get_hardal_terms( $taxonomy ) {
-		return isset( $this->terms[ $taxonomy ] ) ? $this->terms[ $taxonomy ] : array();
-	}
+}
+
+function get_the_terms( $id, $taxonomy ) {
+	$names = $GLOBALS['hardal_test']['terms'][ $id ][ $taxonomy ] ?? array();
+	return array_map( static function ( $name ) { return (object) array( 'name' => $name ); }, $names );
 }
 
 /**
@@ -96,12 +85,6 @@ class Hardal_Analytics_Test_Line {
 	public $qty = 1;
 	/** @var float */
 	public $total = 0;
-	/** @var float */
-	public $subtotal = 0;
-	/** @return float */
-	public function get_subtotal() {
-		return $this->subtotal ? $this->subtotal : $this->total;
-	}
 	/** @return object */
 	public function get_product() {
 		return $this->product;
@@ -130,7 +113,7 @@ class Hardal_Analytics_Test_Order {
 	public $key = '';
 	/** @var array<int,object> */
 	public $items = array();
-	/** @var array<string,string> */
+	/** @var array<string,mixed> */
 	public $meta = array();
 	/** @var int */
 	public $saved = 0;
@@ -141,7 +124,10 @@ class Hardal_Analytics_Test_Order {
 	/** @var array<int,string> */
 	public $coupons = array();
 
-	/** @return string */
+	/** @return float */
+	public function get_total() {
+		return array_sum( array_column( $this->items, 'total' ) ) + $this->tax + $this->shipping;
+	}
 	public function get_order_number() {
 		return $this->number;
 	}
@@ -170,18 +156,21 @@ class Hardal_Analytics_Test_Order {
 	}
 	/**
 	 * @param string $key Meta key.
-	 * @return string
+	 * @return mixed
 	 */
 	public function get_meta( $key ) {
 		return isset( $this->meta[ $key ] ) ? $this->meta[ $key ] : '';
 	}
 	/**
 	 * @param string $key   Meta key.
-	 * @param string $value Meta value.
+	 * @param mixed  $value Meta value.
 	 * @return void
 	 */
 	public function update_meta_data( $key, $value ) {
-		$this->meta[ $key ] = (string) $value;
+		$this->meta[ $key ] = $value;
+	}
+	public function save_meta_data() {
+		++$this->saved;
 	}
 	/** @return void */
 	public function save() {
@@ -190,6 +179,13 @@ class Hardal_Analytics_Test_Order {
 	/** @return float */
 	public function get_total_tax() {
 		return $this->tax;
+	}
+	/** @return string */
+	public function get_shipping_method() {
+		return '<span>Next day</span>';
+	}
+	public function get_payment_method_title() {
+		return '<strong>Credit card</strong>';
 	}
 	/** @return float */
 	public function get_shipping_total() {
@@ -225,7 +221,7 @@ class Hardal_Analytics_Test_Cart {
  */
 function wc_get_price_excluding_tax( $product, $args = array() ) {
 	$qty = isset( $args['qty'] ) ? (float) $args['qty'] : 1.0;
-	return (float) $product->get_price() * $qty;
+	return (float) ( $args['price'] ?? $product->get_price() ) * $qty / ( $GLOBALS['hardal_test']['rates'][ $product->id ] ?? $GLOBALS['hardal_test']['tax_multiplier'] ?? 1 );
 }
 
 /**
@@ -234,8 +230,8 @@ function wc_get_price_excluding_tax( $product, $args = array() ) {
 function hardal_test_ready_woo_settings() {
 	return array(
 		'tracking_domain'     => 'https://analytics.example.com',
-		'tenant_id'           => 'tenant',
-		'source_id'           => 'source',
+		'tenant_id'           => '550e8400-e29b-41d4-a716-446655440000',
+		'source_id'           => '661f9511-f3ac-4d4c-995b-cbfbcb724111',
 		'auto_track'          => true,
 		'spa'                 => true,
 		'woocommerce_enabled' => true,
@@ -279,16 +275,16 @@ hardal_test(
 		hardal_test_set_option(
 			array(
 				'tracking_domain' => 'https://analytics.example.com',
-				'tenant_id'       => 'tenant',
-				'source_id'       => 'source',
+				'tenant_id'       => '550e8400-e29b-41d4-a716-446655440000',
+				'source_id'       => '661f9511-f3ac-4d4c-995b-cbfbcb724111',
 				'auto_track'      => false,
 				'spa'             => true,
 			)
 		);
 		$settings = Hardal_Analytics_Settings::get();
 		hardal_assert_same( 'https://analytics.example.com', $settings['tracking_domain'] );
-		hardal_assert_same( 'tenant', $settings['tenant_id'] );
-		hardal_assert_same( 'source', $settings['source_id'] );
+		hardal_assert_same( '550e8400-e29b-41d4-a716-446655440000', $settings['tenant_id'] );
+		hardal_assert_same( '661f9511-f3ac-4d4c-995b-cbfbcb724111', $settings['source_id'] );
 		hardal_assert_false( $settings['auto_track'] );
 		hardal_assert_true( $settings['spa'] );
 		hardal_assert_true( $settings['woocommerce_enabled'] );
@@ -306,14 +302,15 @@ hardal_test(
 		$simple->sku        = 'TEE-1';
 		$simple->name       = 'Tee';
 		$simple->price      = 19.99;
-		$simple->terms      = array( 'product_cat' => array( 'Shirts', 'Sale' ) );
+		$GLOBALS['hardal_test']['terms'][ $simple->id ] = array( 'product_cat' => array( 'Shirts', 'Sale' ) );
 		$item               = Hardal_Analytics_WooCommerce_Items::item_from_product( $simple, 1, null );
+		hardal_assert_item_fields( $item );
 		hardal_assert_same( 'TEE-1', $item['item_id'] );
 		hardal_assert_same( 'Tee', $item['item_name'] );
 		hardal_assert_same( 19.99, $item['price'] );
 		hardal_assert_same( 1, $item['quantity'] );
 		hardal_assert_same( 'Shirts', $item['item_category'] );
-		hardal_assert_false( isset( $item['item_brand'] ) );
+		hardal_assert_same( '', $item['item_brand'] );
 
 		$plain        = new Hardal_Analytics_Test_Product();
 		$plain->id    = 8;
@@ -322,13 +319,13 @@ hardal_test(
 		$plain->price = 12;
 		$plain_item   = Hardal_Analytics_WooCommerce_Items::item_from_product( $plain, 2, null );
 		hardal_assert_same( '8', $plain_item['item_id'] );
-		hardal_assert_false( isset( $plain_item['item_category'] ) );
+		hardal_assert_same( '', $plain_item['item_category'] );
 
 		$parent              = new Hardal_Analytics_Test_Product();
 		$parent->id          = 10;
 		$parent->sku         = 'PARENT';
 		$parent->name        = 'Hoodie';
-		$parent->terms       = array(
+		$GLOBALS['hardal_test']['terms'][ $parent->id ] = array(
 			'product_cat'   => array( 'Hoodies' ),
 			'product_brand' => array( 'Hardal' ),
 		);
@@ -338,9 +335,9 @@ hardal_test(
 		$variation->name     = 'Hoodie - Blue';
 		$variation->price    = 10;
 		$variation->type     = 'variation';
-		$variation->parent_id = 10;
-		$variation->parent   = $parent;
+		$variation->parent_id = $parent->id;
 		$variation_item      = Hardal_Analytics_WooCommerce_Items::item_from_product( $variation, 3, 8.0 );
+		hardal_assert_item_fields( $variation_item );
 		hardal_assert_same( '77', $variation_item['item_id'] );
 		hardal_assert_same( 'Hoodie - Blue', $variation_item['item_name'] );
 		hardal_assert_same( 8.0, $variation_item['price'] );
@@ -361,7 +358,7 @@ hardal_test(
 		$product->sku   = 'TEE-1';
 		$product->name  = 'Tee';
 		$product->price = 19.99;
-		$product->terms = array( 'product_cat' => array( 'Shirts' ) );
+		$GLOBALS['hardal_test']['terms'][ $product->id ] = array( 'product_cat' => array( 'Shirts' ) );
 		$payload        = Hardal_Analytics_WooCommerce_Items::view_item( $product, 'USD' );
 		hardal_assert_same( 'USD', $payload['currency'] );
 		hardal_assert_same( 19.99, $payload['value'] );
@@ -384,9 +381,9 @@ hardal_test(
 		hardal_assert_same( 2, $payload['items'][0]['quantity'] );
 		hardal_assert_same( 19.99, $payload['items'][0]['price'] );
 
-		$attributes = Hardal_Analytics_WooCommerce_Module::button_attributes( $product );
-		hardal_assert_same( 'TEE-1', $attributes['data-hardal-item-id'] );
-		hardal_assert_same( '19.99', $attributes['data-hardal-price'] );
+		$module = new Hardal_Analytics_WooCommerce_Module();
+		$module->register_hooks( new Hardal_Analytics_Plugin() );
+		hardal_assert_false( in_array( 'woocommerce_loop_add_to_cart_args', array_column( $GLOBALS['hardal_test']['filters'], 'hook' ), true ) );
 	}
 );
 
@@ -431,7 +428,7 @@ hardal_test(
 		$parent                  = new Hardal_Analytics_Test_Product();
 		$parent->id              = 10;
 		$parent->name            = 'Hoodie';
-		$parent->terms           = array(
+		$GLOBALS['hardal_test']['terms'][ $parent->id ] = array(
 			'product_cat'   => array( 'Hoodies' ),
 			'product_brand' => array( 'Hardal' ),
 		);
@@ -441,7 +438,7 @@ hardal_test(
 		$variation->name         = 'Hoodie - Blue';
 		$variation->price        = 10;
 		$variation->type         = 'variation';
-		$variation->parent       = $parent;
+		$variation->parent_id = $parent->id;
 		$line                    = new Hardal_Analytics_Test_Line();
 		$line->product           = $variation;
 		$line->qty               = 3;
@@ -456,7 +453,8 @@ hardal_test(
 		hardal_assert_true( Hardal_Analytics_WooCommerce_Items::order_key_matches( $order, 'wc_order_abc' ) );
 		hardal_assert_false( Hardal_Analytics_WooCommerce_Items::order_key_matches( $order, 'nope' ) );
 
-		$payload = Hardal_Analytics_WooCommerce_Items::claim_purchase( $order );
+		hardal_assert_same( '', $order->get_meta( '_hardal_purchase_tracked' ) );
+		$payload = Hardal_Analytics_WooCommerce_Items::purchase( $order );
 		hardal_assert_same( '1001', $payload['transaction_id'] );
 		hardal_assert_same( 24.0, $payload['value'] );
 		hardal_assert_same( 'USD', $payload['currency'] );
@@ -466,9 +464,10 @@ hardal_test(
 		hardal_assert_same( 3, $payload['items'][0]['quantity'] );
 		hardal_assert_same( 'Hoodies', $payload['items'][0]['item_category'] );
 		hardal_assert_same( 'Hardal', $payload['items'][0]['item_brand'] );
+		Hardal_Analytics_WooCommerce_Items::mark_purchase_served( $order );
 		hardal_assert_same( '1', $order->get_meta( '_hardal_purchase_tracked' ) );
 		hardal_assert_same( 1, $order->saved );
-		hardal_assert_same( null, Hardal_Analytics_WooCommerce_Items::claim_purchase( $order ) );
+		hardal_assert_same( null, Hardal_Analytics_WooCommerce_Items::purchase( $order ) );
 		hardal_assert_same( 1, $order->saved );
 
 		$failed                 = new Hardal_Analytics_Test_Order();
@@ -493,6 +492,8 @@ hardal_test(
 		hardal_assert_contains( 'before_woocommerce_init', $source );
 		hardal_assert_contains( 'hardal_analytics_register_modules', $source );
 		hardal_assert_contains( 'function endpoint_settings_allow', $source );
+		hardal_assert_not_contains( 'refund', $source );
+		hardal_assert_not_contains( 'refund', file_get_contents( HARDAL_ANALYTICS_PATH . 'assets/js/woocommerce-events.js' ) );
 		hardal_assert_not_contains( 'hrd.consent(', file_get_contents( HARDAL_ANALYTICS_PATH . 'assets/js/woocommerce-events.js' ) );
 
 		add_action( 'hardal_analytics_register_modules', array( 'Hardal_Analytics_WooCommerce_Module', 'register_with_plugin' ) );
@@ -504,36 +505,34 @@ hardal_test(
 	}
 );
 
+function hardal_assert_item_fields( $item ) {
+	$fields = array_keys( $item );
+	sort( $fields );
+	hardal_assert_same( array( 'item_brand', 'item_category', 'item_id', 'item_name', 'price', 'quantity' ), $fields );
+}
+
 hardal_test(
-	'lists, search, checkout coupons, shipping, payment, and purchase totals use canonical fields',
+	'lists, checkout coupons, removals and purchase totals use canonical fields',
 	static function () {
 		$first            = new Hardal_Analytics_Test_Product();
 		$first->id        = 1;
 		$first->sku       = 'A';
 		$first->name      = 'Alpha';
 		$first->price     = 10;
-		$first->terms     = array( 'product_cat' => array( 'Tops', 'Sale', 'New' ) );
+		$GLOBALS['hardal_test']['terms'][ $first->id ] = array( 'product_cat' => array( 'Tops', 'Sale', 'New' ) );
 		$second           = new Hardal_Analytics_Test_Product();
 		$second->id       = 2;
 		$second->name     = 'Beta';
 		$second->price    = 5;
-		$second->variant  = 'Blue / M';
 		$second->type     = 'variation';
 		$list             = Hardal_Analytics_WooCommerce_Items::view_item_list( array( $first, $second ), 'product_cat:tops', 'Tops' );
 		hardal_assert_same( 'product_cat:tops', $list['item_list_id'] );
-		hardal_assert_same( 0, $list['items'][0]['index'] );
-		hardal_assert_same( 1, $list['items'][1]['index'] );
+		hardal_assert_same( 'Tops', $list['item_list_name'] );
 		hardal_assert_same( 'Tops', $list['items'][0]['item_category'] );
-		hardal_assert_same( 'Sale', $list['items'][0]['item_category2'] );
-		hardal_assert_same( 'New', $list['items'][0]['item_category3'] );
-		hardal_assert_same( 'A', $list['items'][0]['item_sku'] );
+		hardal_assert_same( array( 'A', '2' ), array_column( $list['items'], 'item_id' ) );
 
-		$selected = Hardal_Analytics_WooCommerce_Items::select_item( $first, 'search_results', 'Search Results', 2 );
-		hardal_assert_same( 1, count( $selected['items'] ) );
-		hardal_assert_same( 2, $selected['items'][0]['index'] );
-		hardal_assert_same( array( 'search_term' => 'bluetooth speaker' ), Hardal_Analytics_WooCommerce_Items::search_event( ' bluetooth speaker ' ) );
-		hardal_assert_same( null, Hardal_Analytics_WooCommerce_Items::search_event( '  ' ) );
-
+		$selected = Hardal_Analytics_WooCommerce_Items::select_item( $first, 'search_results', 'Search Results' );
+		hardal_assert_same( array( 'item_list_id' => 'search_results', 'item_list_name' => 'Search Results', 'items' => array( $list['items'][0] ) ), $selected );
 		$cart            = new Hardal_Analytics_Test_Cart();
 		$cart->coupons   = array( 'WELCOME10' );
 		$cart->lines     = array(
@@ -547,23 +546,17 @@ hardal_test(
 		$checkout = Hardal_Analytics_WooCommerce_Items::begin_checkout( $cart, 'EUR' );
 		hardal_assert_same( 'WELCOME10', $checkout['coupon'] );
 		hardal_assert_same( 9.0, $checkout['value'] );
-		hardal_assert_same( 1.0, $checkout['items'][0]['discount'] );
-		hardal_assert_same( 'WELCOME10', $checkout['items'][0]['coupon'] );
+		hardal_assert_same( 9.0, $checkout['items'][0]['price'] );
 
-		$shipping = Hardal_Analytics_WooCommerce_Items::add_shipping_info( $cart, 'EUR', 'Next-day' );
-		hardal_assert_same( 'Next-day', $shipping['shipping_tier'] );
-		$payment = Hardal_Analytics_WooCommerce_Items::add_payment_info( $cart, 'EUR', 'Credit Card' );
-		hardal_assert_same( 'Credit Card', $payment['payment_type'] );
-
-		$removed = Hardal_Analytics_WooCommerce_Items::remove_from_cart( $cart->lines[0], 'EUR', 'WELCOME10' );
+		$removed = Hardal_Analytics_WooCommerce_Items::remove_from_cart( $cart->lines[0], 'EUR' );
 		hardal_assert_same( 9.0, $removed['value'] );
-		hardal_assert_same( 'WELCOME10', $removed['coupon'] );
+		hardal_assert_false( isset( $removed['coupon'] ) );
+		hardal_assert_false( isset( Hardal_Analytics_WooCommerce_Items::view_cart( $cart, 'EUR' )['coupon'] ) );
 
 		$line            = new Hardal_Analytics_Test_Line();
 		$line->product   = $first;
 		$line->qty       = 1;
 		$line->total     = 9;
-		$line->subtotal  = 10;
 		$order           = new Hardal_Analytics_Test_Order();
 		$order->number   = 'ORD-1';
 		$order->currency = 'USD';
@@ -578,45 +571,22 @@ hardal_test(
 		hardal_assert_same( 1.5, $purchase['tax'] );
 		hardal_assert_same( 4.0, $purchase['shipping'] );
 		hardal_assert_same( 'SUMMER20', $purchase['coupon'] );
-	}
-);
-
-hardal_test(
-	'identify omits empty traits and account events fire once',
-	static function () {
-		$identity = Hardal_Analytics_WooCommerce_Items::identity(
-			42,
-			array(
-				'email'     => 'alex@example.com',
-				'firstName' => 'Alex',
-				'lastName'  => ' ',
-				'phone'     => '',
-				'city'      => 'Izmir',
-			)
-		);
-		hardal_assert_same( '42', $identity['userId'] );
-		hardal_assert_same( 'alex@example.com', $identity['traits']['email'] );
-		hardal_assert_same( 'Alex', $identity['traits']['firstName'] );
-		hardal_assert_same( 'Izmir', $identity['traits']['city'] );
-		hardal_assert_false( isset( $identity['traits']['lastName'] ) );
-		hardal_assert_false( isset( $identity['traits']['phone'] ) );
-		hardal_assert_same( null, Hardal_Analytics_WooCommerce_Items::identity( 0, array( 'email' => 'a@b.c' ) ) );
-
-		$flags = array(
-			'signup' => '1',
-			'login'  => '1',
-		);
-		$events = Hardal_Analytics_WooCommerce_Items::consume_account_flags( $flags );
-		hardal_assert_same( 'sign_up', $events[0]['event'] );
-		hardal_assert_same( array( 'method' => 'WordPress' ), $events[0]['payload'] );
-		hardal_assert_same( 'login', $events[1]['event'] );
-		hardal_assert_same( array( 'method' => 'WordPress' ), $events[1]['payload'] );
-		hardal_assert_same( array(), Hardal_Analytics_WooCommerce_Items::consume_account_flags( $flags ) );
-
-		$off = hardal_test_ready_woo_settings();
-		$off['identify_enabled'] = false;
-		$off['woocommerce_enabled'] = false;
-		hardal_assert_false( Hardal_Analytics_WooCommerce_Module::should_enqueue_script( true, $off, array() ) );
+		hardal_assert_same( 'Next day', $purchase['shipping_tier'] );
+		hardal_assert_same( 'Credit card', $purchase['payment_type'] );
+		$keys = array_keys( $purchase );
+		sort( $keys );
+		hardal_assert_same( array( 'coupon', 'currency', 'items', 'payment_type', 'shipping', 'shipping_tier', 'tax', 'transaction_id', 'value' ), $keys );
+		$view = Hardal_Analytics_WooCommerce_Items::view_item( $first, 'EUR' );
+		$add  = Hardal_Analytics_WooCommerce_Items::add_to_cart( $first, 1, 'EUR' );
+		$cart_view = Hardal_Analytics_WooCommerce_Items::view_cart( $cart, 'EUR' );
+		foreach ( array( $view, $add, $removed, $cart_view ) as $payload ) {
+			hardal_assert_same( array( 'currency', 'value', 'items' ), array_keys( $payload ) );
+		}
+		foreach ( array( $list, $selected, $checkout, $removed, $purchase, $view, $add, $cart_view ) as $payload ) {
+			foreach ( $payload['items'] as $item ) {
+				hardal_assert_item_fields( $item );
+			}
+		}
 	}
 );
 
@@ -625,55 +595,123 @@ function home_url( $path ) {
 }
 
 hardal_test(
+	'lead tracking loads on configured public pages without WooCommerce or identify',
+	static function () {
+		$settings = hardal_test_ready_woo_settings();
+		$settings['identify_enabled'] = false;
+		hardal_test_set_option( $settings );
+		$module = new Hardal_Analytics_WooCommerce_Module();
+		$module->enqueue_script();
+		hardal_assert_same( $module::SCRIPT_HANDLE, $GLOBALS['hardal_test']['enqueued_scripts'][0]['handle'] );
+		$attrs = apply_filters( 'wp_script_attributes', array( 'id' => $module::SCRIPT_HANDLE . '-js' ) );
+		hardal_assert_same( 'off', $attrs['data-hardal-commerce'] );
+		hardal_assert_same( 'off', $attrs['data-hardal-identify'] );
+		hardal_assert_false( $module::should_enqueue_script( false, array(), array() ) );
+		foreach ( Hardal_Analytics_Tracker::BLOCKED_FLAGS as $flag ) {
+			hardal_assert_false( $module::should_enqueue_script( false, $settings, array( $flag => true ) ), $flag );
+		}
+	}
+);
+
+hardal_test(
 	'without WooCommerce only the storefront script receives home, admin AJAX and commerce settings',
 	static function () {
 		hardal_test_set_option( hardal_test_ready_woo_settings() );
 		$module = new Hardal_Analytics_WooCommerce_Module();
 		$module->enqueue_script();
+		hardal_assert_same( '1.3.0', $GLOBALS['hardal_test']['enqueued_scripts'][0]['ver'] );
 		$other = array( 'id' => 'another-js' );
 		hardal_assert_same( $other, apply_filters( 'wp_script_attributes', $other ) );
 		$attrs = apply_filters( 'wp_script_attributes', array( 'id' => $module::SCRIPT_HANDLE . '-js' ) );
 		hardal_assert_same( home_url( '/' ), $attrs['data-hardal-home'] );
 		hardal_assert_same( admin_url( 'admin-ajax.php' ), $attrs['data-hardal-admin-ajax'] );
 		hardal_assert_same( 'off', $attrs['data-hardal-commerce'] );
+		hardal_test_post();
 		$module->ajax_session();
 		hardal_assert_same( null, $GLOBALS['hardal_test']['json']['identify'] );
 		hardal_assert_same( array(), $GLOBALS['hardal_test']['json']['events'] );
 	}
 );
 
+function hardal_test_post() {
+	$_POST['nonce'] = wp_create_nonce( 'hardal_analytics_woocommerce' );
+	$_SERVER['REQUEST_METHOD'] = 'POST';
+	$_SERVER['HTTP_X_HARDAL_REQUEST'] = '1';
+	$_SERVER['HTTP_ORIGIN'] = 'https://example.com';
+}
+
 function WC() {
 	return $GLOBALS['hardal_test']['woocommerce'] ?? null;
 }
 
-function wp_verify_nonce( $nonce, $action ) {
-	return false;
+function wp_unslash( $value ) {
+	return stripslashes( $value );
 }
 
-function wp_unslash( $value ) {
-	return $value;
+function get_woocommerce_currency() {
+	return $GLOBALS['hardal_test']['currency'] ?? 'USD';
+}
+
+function wc_get_price_decimals() {
+	return $GLOBALS['hardal_test']['decimals'] ?? 2;
+}
+
+function nocache_headers() {
+	$GLOBALS['hardal_test']['nocache'] = true;
+}
+
+function set_transient( $key, $value, $ttl ) {
+	$GLOBALS['hardal_test']['transients'][ $key ] = $value;
+	$GLOBALS['hardal_test']['ttl'][ $key ] = $ttl;
+	return true;
+}
+
+function get_transient( $key ) {
+	return $GLOBALS['hardal_test']['transients'][ $key ] ?? false;
+}
+
+function delete_transient( $key ) {
+	$found = isset( $GLOBALS['hardal_test']['transients'][ $key ] );
+	unset( $GLOBALS['hardal_test']['transients'][ $key ] );
+	return $found;
 }
 
 function wp_send_json_success( $data ) {
 	$GLOBALS['hardal_test']['json'] = $data;
 }
 
+function wp_send_json_error( $data, $status ) {
+	$GLOBALS['hardal_test']['json'] = $data;
+	$GLOBALS['hardal_test']['error_status'] = $status;
+}
+
+function wp_is_serving_rest_request() {
+	return ! empty( $GLOBALS['hardal_test']['rest'] );
+}
+
 class Hardal_Test_Woo_Session {
+	public $writes = 0;
 	private $values = array();
+
+	public function get_customer_id() {
+		return spl_object_hash( $this );
+	}
 
 	public function get( $key, $default = null ) {
 		return $this->values[ $key ] ?? $default;
 	}
 
 	public function set( $key, $value ) {
+		++$this->writes;
 		$this->values[ $key ] = $value;
 	}
 }
 
 hardal_test(
-	'guest removals preserve the discounted payload once per line and session before or after removal',
+	'guest removals preserve the discounted payload once per session only after confirmed removal',
 	static function () {
 		class WooCommerce {}
+		hardal_test_post();
 		hardal_test_set_option( hardal_test_ready_woo_settings() );
 		$module  = new Hardal_Analytics_WooCommerce_Module();
 		$cart    = new Hardal_Analytics_Test_Cart();
@@ -682,36 +720,27 @@ hardal_test(
 		$product = new Hardal_Analytics_Test_Product();
 		$product->id = 42;
 		$cart->coupons = array( 'SAVE' );
+		$module->register_hooks( new Hardal_Analytics_Plugin() );
 		$line = array( 'data' => $product, 'product_id' => 42, 'quantity' => 2, 'line_total' => 18, 'line_subtotal' => 20 );
-		$expected = Hardal_Analytics_WooCommerce_Items::remove_from_cart( $line, '', 'SAVE' );
-		$_REQUEST['cart_item_key'] = 'key';
-		try {
-			$cart->lines['key'] = $line;
-			$module->ajax_session();
-			hardal_assert_same( 2, $GLOBALS['hardal_test']['json']['cart']['key']['quantity'] );
-			$module->capture_removal( 'key', $cart );
-			$cart->lines = array();
-			WC()->session = new Hardal_Test_Woo_Session();
-			$module->ajax_remove_from_cart();
-			hardal_assert_same( null, $GLOBALS['hardal_test']['json']['event'] );
-			WC()->session = $session;
-			$module->ajax_remove_from_cart();
-			hardal_assert_same( 'remove_from_cart', $GLOBALS['hardal_test']['json']['event'] );
-			hardal_assert_same( $expected, $GLOBALS['hardal_test']['json']['payload'] );
-			$module->ajax_remove_from_cart();
-			hardal_assert_same( null, $GLOBALS['hardal_test']['json']['event'] );
-
-			$cart->lines['key'] = $line;
-			$module->reset_removal( 'key' );
-			$module->ajax_remove_from_cart();
-			hardal_assert_same( $expected, $GLOBALS['hardal_test']['json']['payload'] );
-			$module->capture_removal( 'key', $cart );
-			$cart->lines = array();
-			$module->ajax_remove_from_cart();
-			hardal_assert_same( null, $GLOBALS['hardal_test']['json']['event'] );
-		} finally {
-			unset( $_REQUEST['cart_item_key'] );
-		}
+		$expected = array( 'event' => 'remove_from_cart', 'payload' => Hardal_Analytics_WooCommerce_Items::remove_from_cart( $line, 'USD' ) );
+		$cart->lines['key'] = $line;
+		$module->ajax_session();
+		hardal_assert_same( array(), $GLOBALS['hardal_test']['json']['events'] );
+		do_action( 'woocommerce_remove_cart_item', 'key', $cart );
+		$cart->lines = array();
+		WC()->session = new Hardal_Test_Woo_Session();
+		$module->ajax_session();
+		hardal_assert_same( array(), $GLOBALS['hardal_test']['json']['events'] );
+		WC()->session = $session;
+		$module->ajax_session();
+		hardal_assert_same( array( $expected ), $GLOBALS['hardal_test']['json']['events'] );
+		$module->ajax_session();
+		hardal_assert_same( array(), $GLOBALS['hardal_test']['json']['events'] );
+		$cart->lines['key'] = $line;
+		do_action( 'woocommerce_remove_cart_item', 'key', $cart );
+		$cart->lines = array();
+		$module->ajax_session();
+		hardal_assert_same( array( $expected ), $GLOBALS['hardal_test']['json']['events'] );
 	}
 );
 
@@ -725,32 +754,26 @@ hardal_test(
 		$GLOBALS['hardal_test']['woocommerce'] = (object) array( 'cart' => $cart, 'session' => $session );
 		$product = new Hardal_Analytics_Test_Product();
 		$product->id = 43;
+		$product->type = 'variation';
+		$product->parent_id = 42;
 		$cart->lines['key'] = array( 'data' => $product, 'product_id' => 42, 'variation_id' => 43, 'quantity' => 5 );
-		$request = $_REQUEST;
-		try {
-			$_REQUEST = array( 'hardal_form_add' => 'rejected' );
-			$module->ajax_session();
-			hardal_assert_same( array(), $GLOBALS['hardal_test']['json']['events'] );
-
-			$_REQUEST = array( 'hardal_form_add' => 'accepted', 'add-to-cart' => '42', 'variation_id' => '44' );
-			$module->capture_form_add( 'key', 42, 2, 43 );
-			$module->ajax_session();
-			hardal_assert_same( array(), $GLOBALS['hardal_test']['json']['events'] );
-			$_REQUEST['variation_id'] = '43';
-			$module->capture_form_add( 'key', 42, 2, 43 );
-			$_REQUEST = array( 'hardal_form_add' => 'accepted' );
-			WC()->session = new Hardal_Test_Woo_Session();
-			$module->ajax_session();
-			hardal_assert_same( array(), $GLOBALS['hardal_test']['json']['events'] );
-			WC()->session = $session;
-			$module->ajax_session();
-			$expected = Hardal_Analytics_WooCommerce_Items::add_to_cart( $product, 2, '' );
-			hardal_assert_same( array( array( 'event' => 'add_to_cart', 'payload' => $expected ) ), $GLOBALS['hardal_test']['json']['events'] );
-			$module->ajax_session();
-			hardal_assert_same( array(), $GLOBALS['hardal_test']['json']['events'] );
-		} finally {
-			$_REQUEST = $request;
-		}
+		hardal_test_post();
+		$_REQUEST = array( 'add-to-cart' => '42', 'variation_id' => '43' );
+		$module->ajax_session();
+		hardal_assert_same( array(), $GLOBALS['hardal_test']['json']['events'] );
+		$module->register_hooks( new Hardal_Analytics_Plugin() );
+		do_action( 'woocommerce_add_to_cart', 'key', 42, 2, 43 );
+		WC()->session = new Hardal_Test_Woo_Session();
+		$module->ajax_session();
+		hardal_assert_same( array(), $GLOBALS['hardal_test']['json']['events'] );
+		WC()->session = $session;
+		$module->ajax_session();
+		$expected = Hardal_Analytics_WooCommerce_Items::add_to_cart( $product, 2, 'USD' );
+		hardal_assert_same( '43', $expected['items'][0]['item_id'] );
+		hardal_assert_item_fields( $expected['items'][0] );
+		hardal_assert_same( array( array( 'event' => 'add_to_cart', 'payload' => $expected ) ), $GLOBALS['hardal_test']['json']['events'] );
+		$module->ajax_session();
+		hardal_assert_same( array(), $GLOBALS['hardal_test']['json']['events'] );
 	}
 );
 
@@ -771,10 +794,24 @@ hardal_test(
 	static function () {
 		hardal_test_set_option( hardal_test_ready_woo_settings() );
 		$GLOBALS['hardal_test']['options']['woocommerce_checkout_order_received_endpoint'] = 'thanks';
+		$GLOBALS['hardal_test']['woocommerce'] = (object) array(
+			'query' => new class() {
+				public function get_query_vars() {
+					return array( 'order-received' => get_option( 'woocommerce_checkout_order_received_endpoint' ) );
+				}
+			},
+		);
+		$GLOBALS['wp_rewrite'] = (object) array( 'search_base' => 'find' );
+		$GLOBALS['hardal_test']['options'][ Hardal_Analytics_Settings::OPTION ]['identify_enabled'] = false;
 		$module = new Hardal_Analytics_WooCommerce_Module();
 		$module->enqueue_script();
 		$attrs = apply_filters( 'wp_script_attributes', array( 'id' => $module::SCRIPT_HANDLE . '-js' ) );
+		hardal_test_post();
+		hardal_assert_same( array( 'id', 'data-hardal-home', 'data-hardal-search-base', 'data-hardal-order-received', 'data-hardal-identify' ), array_keys( $attrs ) );
 		hardal_assert_same( 'thanks', $attrs['data-hardal-order-received'] );
+		hardal_assert_same( 'find', $attrs['data-hardal-search-base'] );
+		hardal_assert_same( 'off', $attrs['data-hardal-identify'] );
+		unset( $GLOBALS['wp_rewrite'] );
 	}
 );
 
@@ -800,33 +837,33 @@ hardal_test(
 		$products[7]->status = 'private';
 		$GLOBALS['hardal_test']['products'] = $products;
 		$empty = array( 'event' => null, 'payload' => null );
-		$request = $_REQUEST;
-		try {
-			foreach ( array( 'view_item', 'add_to_cart', 'select_item', 'item_list' ) as $action ) {
-				$method = 'ajax_' . $action;
-				foreach ( array( 2, 3, 4, 5, 7, 99 ) as $id ) {
-					$_REQUEST = array( 'product_id' => (string) $id, 'product_ids' => (string) $id );
-					$module->$method();
-					hardal_assert_same( $empty, $GLOBALS['hardal_test']['json'] );
-				}
-				$_REQUEST = array( 'product_id' => '1', 'product_ids' => '2,1,3,4,5,7' );
+		foreach ( array( 'view_item', 'add_to_cart', 'select_item', 'item_list' ) as $action ) {
+			$method = 'ajax_' . $action;
+			foreach ( array( 2, 3, 4, 5, 6, 7, 99 ) as $id ) {
+				$_REQUEST = array( 'product_id' => (string) $id, 'product_ids' => (string) $id );
 				$module->$method();
-				hardal_assert_same( 'item_list' === $action ? 'view_item_list' : $action, $GLOBALS['hardal_test']['json']['event'] );
-				hardal_assert_same( array( '1' ), array_column( $GLOBALS['hardal_test']['json']['payload']['items'], 'item_id' ) );
-			}
-			$_REQUEST = array( 'product_id' => '1', 'variation_id' => '7' );
-			$module->ajax_add_to_cart();
-			hardal_assert_same( $empty, $GLOBALS['hardal_test']['json'] );
-			$_REQUEST['variation_id'] = '6';
-			$module->ajax_add_to_cart();
-			hardal_assert_same( '6', $GLOBALS['hardal_test']['json']['payload']['items'][0]['item_id'] );
-			foreach ( array( 2, 3, 4, 5, 99 ) as $parent_id ) {
-				$products[6]->parent_id = $parent_id;
-				$module->ajax_add_to_cart();
 				hardal_assert_same( $empty, $GLOBALS['hardal_test']['json'] );
 			}
-		} finally {
-			$_REQUEST = $request;
+			$_REQUEST = array( 'product_id' => '1', 'product_ids' => '2,1,3,4,5,7' );
+			$module->$method();
+			hardal_assert_same( 'item_list' === $action ? 'view_item_list' : $action, $GLOBALS['hardal_test']['json']['event'] );
+			hardal_assert_item_fields( $GLOBALS['hardal_test']['json']['payload']['items'][0] );
+			hardal_assert_same( array( '1' ), array_column( $GLOBALS['hardal_test']['json']['payload']['items'], 'item_id' ) );
+		}
+		$_REQUEST = array( 'product_id' => '1', 'variation_id' => '7' );
+		$module->ajax_add_to_cart();
+		hardal_assert_same( $empty, $GLOBALS['hardal_test']['json'] );
+		$_REQUEST['variation_id'] = '6';
+		$module->ajax_add_to_cart();
+		hardal_assert_same( $empty, $GLOBALS['hardal_test']['json'] );
+		$products[6]->catalog_visibility = 'visible';
+		$module->ajax_add_to_cart();
+		hardal_assert_same( '6', $GLOBALS['hardal_test']['json']['payload']['items'][0]['item_id'] );
+		foreach ( array( 2, 3, 4, 5, 99 ) as $parent_id ) {
+			$products[6]->parent_id = $parent_id;
+			$_REQUEST['product_id'] = (string) $parent_id;
+			$module->ajax_add_to_cart();
+			hardal_assert_same( $empty, $GLOBALS['hardal_test']['json'] );
 		}
 	}
 );
@@ -836,25 +873,885 @@ hardal_test(
 	static function () {
 		hardal_test_set_option( hardal_test_ready_woo_settings() );
 		$module = new Hardal_Analytics_WooCommerce_Module();
-		$request = $_REQUEST;
-		try {
-			// Simulate a store hiding out-of-stock items and a non-search AJAX request.
-			foreach ( array( 8 => 'visible', 9 => 'search' ) as $id => $visibility ) {
-				$product = new Hardal_Analytics_Test_Product();
-				$product->id = $id;
-				$product->visible = false;
-				$product->catalog_visibility = $visibility;
-				$GLOBALS['hardal_test']['products'][ $id ] = $product;
-				$_REQUEST = array( 'product_id' => (string) $id );
-				foreach ( array( 'view_item', 'select_item' ) as $action ) {
-					$method = 'ajax_' . $action;
-					$module->$method();
-					hardal_assert_same( $action, $GLOBALS['hardal_test']['json']['event'] );
-					hardal_assert_same( (string) $id, $GLOBALS['hardal_test']['json']['payload']['items'][0]['item_id'] );
-				}
+		// Simulate a store hiding out-of-stock items and a non-search AJAX request.
+		foreach ( array( 8 => 'visible', 9 => 'search' ) as $id => $visibility ) {
+			$product = new Hardal_Analytics_Test_Product();
+			$product->id = $id;
+			$product->visible = false;
+			$product->catalog_visibility = $visibility;
+			$GLOBALS['hardal_test']['products'][ $id ] = $product;
+			$_REQUEST = array( 'product_id' => (string) $id );
+			foreach ( array( 'view_item', 'select_item' ) as $action ) {
+				$method = 'ajax_' . $action;
+				$module->$method();
+				hardal_assert_same( $action, $GLOBALS['hardal_test']['json']['event'] );
+				hardal_assert_same( (string) $id, $GLOBALS['hardal_test']['json']['payload']['items'][0]['item_id'] );
 			}
-		} finally {
-			$_REQUEST = $request;
 		}
+	}
+);
+
+function get_current_user_id() {
+	return $GLOBALS['hardal_test']['customer'] ?? 0;
+}
+
+function get_userdata( $id ) {
+	return (object) array( 'user_email' => 'buyer@example.org' );
+}
+
+function get_current_blog_id() {
+	return $GLOBALS['hardal_test']['site'] ?? 1;
+}
+
+function get_user_meta( $id, $key, $single ) {
+	return $GLOBALS['hardal_test']['user_meta'][ $id ][ $key ] ?? '';
+}
+
+function wp_get_session_token() {
+	return $GLOBALS['hardal_test']['auth'] ?? 'test-session';
+}
+
+function wc_get_order( $id ) {
+	return $GLOBALS['hardal_test']['orders'][ $id ] ?? false;
+}
+
+hardal_test(
+	'private requests require same origin POST and explicit identity opt-in, including on multisite',
+	static function () {
+		hardal_test_set_option( hardal_test_ready_woo_settings() );
+		$module = new Hardal_Analytics_WooCommerce_Module();
+		$GLOBALS['hardal_test']['customer'] = 42;
+		$module->on_created_customer( 42 );
+		$module->on_logged_in_cookie( '', 0, 0, 42, 'logged_in', wp_get_session_token() );
+		$module->on_login( 'buyer', (object) array( 'ID' => 42 ) );
+		$_REQUEST = array( 'identify' => '1', 'user_id' => '99' );
+		foreach ( array( 'REQUEST_METHOD' => 'GET', 'HTTP_ORIGIN' => 'https://other.example.org', 'HTTP_X_HARDAL_REQUEST' => '' ) as $field => $bad ) {
+			hardal_test_post();
+			$_SERVER[ $field ] = $bad;
+			$module->ajax_session();
+			hardal_assert_same( null, $GLOBALS['hardal_test']['json']['identify'] );
+			hardal_assert_same( array(), $GLOBALS['hardal_test']['json']['events'] );
+		}
+		hardal_test_post();
+		$GLOBALS['hardal_test']['site'] = 2;
+		$module->ajax_session();
+		hardal_assert_same( array(), $GLOBALS['hardal_test']['json']['events'] );
+		hardal_assert_same( '42', $GLOBALS['hardal_test']['json']['identify']['userId'] );
+		hardal_assert_true( $GLOBALS['hardal_test']['nocache'] );
+		$_REQUEST = array();
+		$GLOBALS['hardal_test']['site'] = 1;
+		unset( $_POST['nonce'] );
+		$module->ajax_session();
+		hardal_assert_same( null, $GLOBALS['hardal_test']['json']['identify'] );
+		hardal_assert_same( array(), $GLOBALS['hardal_test']['json']['events'] );
+		hardal_test_post();
+		$module->ajax_session();
+		hardal_assert_same( null, $GLOBALS['hardal_test']['json']['identify'] );
+		hardal_assert_same( array( 'sign_up', 'login' ), array_column( $GLOBALS['hardal_test']['json']['events'], 'event' ) );
+		$module->ajax_session();
+		hardal_assert_same( array(), $GLOBALS['hardal_test']['json']['events'] );
+	}
+);
+
+hardal_test(
+	'purchase requires the key, owner, a confirmed status, valid items and a nonce before marking the payload served',
+	static function () {
+		hardal_test_set_option( hardal_test_ready_woo_settings() );
+		$module = new Hardal_Analytics_WooCommerce_Module();
+		$order = new class() extends Hardal_Analytics_Test_Order {
+			public function get_customer_id() {
+				return 42;
+			}
+		};
+		$order->number = '100';
+		$order->key = 'order-key';
+		$line = new Hardal_Analytics_Test_Line();
+		$line->product = new Hardal_Analytics_Test_Product();
+		$line->product->id = 42;
+		$line->total = 15;
+		$order->items = array( $line );
+		$GLOBALS['hardal_test']['orders'][100] = $order;
+		hardal_test_post();
+		$_REQUEST = array( 'order_id' => '100', 'key' => 'order-key' );
+		$GLOBALS['hardal_test']['customer'] = 99;
+		$module->ajax_purchase();
+		hardal_assert_same( null, $GLOBALS['hardal_test']['json']['event'] );
+		$GLOBALS['hardal_test']['customer'] = 42;
+		foreach ( array( 'pending', 'cancelled', 'refunded', 'failed', 'checkout-draft' ) as $status ) {
+			$order->status = $status;
+			$module->ajax_purchase();
+			hardal_assert_same( null, $GLOBALS['hardal_test']['json']['event'] );
+		}
+		foreach ( array( 'completed', 'on-hold', 'processing' ) as $status ) {
+			$order->status = $status;
+			hardal_assert_true( Hardal_Analytics_WooCommerce_Items::should_track_purchase( $order ) );
+		}
+		$order->items = array();
+		$module->ajax_purchase();
+		hardal_assert_same( null, $GLOBALS['hardal_test']['json']['event'] );
+		$order->items = array( $line );
+		$_REQUEST['key'] = 'wrong';
+		$module->ajax_purchase();
+		hardal_assert_same( null, $GLOBALS['hardal_test']['json']['payload'] );
+		$_REQUEST['key'] = 'order-key';
+		$_SERVER['HTTP_ORIGIN'] = 'https://elsewhere.example';
+		$module->ajax_purchase();
+		hardal_assert_same( null, $GLOBALS['hardal_test']['json']['payload'] );
+		hardal_test_post();
+		foreach ( array( null, 'bad', array() ) as $invalid ) {
+			$_POST['nonce'] = $invalid;
+			$module->ajax_purchase();
+			hardal_assert_same( null, $GLOBALS['hardal_test']['json']['payload'] );
+		}
+		hardal_assert_same( 0, $order->saved );
+		hardal_test_post();
+		$module->ajax_purchase();
+		hardal_assert_same( 'purchase', $GLOBALS['hardal_test']['json']['event'] );
+		hardal_assert_not_contains( 'order-key', json_encode( $GLOBALS['hardal_test']['json'] ) );
+		hardal_assert_same( '1', $order->get_meta( '_hardal_purchase_tracked' ) );
+		$module->ajax_purchase();
+		hardal_assert_same( null, $GLOBALS['hardal_test']['json']['event'] );
+		hardal_assert_same( 1, $order->saved );
+	}
+);
+
+hardal_test(
+	'discounted cart changes use fractional unit values, current precision and no item coupons',
+	static function () {
+		hardal_test_set_option( hardal_test_ready_woo_settings() );
+		hardal_test_post();
+		$module = new Hardal_Analytics_WooCommerce_Module();
+		$cart = new Hardal_Analytics_Test_Cart();
+		$GLOBALS['hardal_test']['woocommerce'] = (object) array( 'cart' => $cart, 'session' => new Hardal_Test_Woo_Session() );
+		$GLOBALS['hardal_test']['currency'] = 'KWD';
+		$GLOBALS['hardal_test']['decimals'] = 3;
+		$product = new Hardal_Analytics_Test_Product();
+		$product->id = 17;
+		$product->price = 8.123;
+		$cart->coupons = array( 'SAVE' );
+		$cart->lines['key'] = array( 'data' => $product, 'product_id' => 17, 'quantity' => 3, 'line_subtotal' => 12, 'line_total' => 10.001 );
+		$cart->lines['other'] = array( 'data' => $product, 'product_id' => 17, 'quantity' => 1, 'line_subtotal' => 2, 'line_total' => 2 );
+		$payload = Hardal_Analytics_WooCommerce_Items::view_cart( $cart, 'KWD' );
+		hardal_assert_same( 12.001, $payload['value'] );
+		hardal_assert_same( 10.001, round( $payload['items'][0]['price'] * 3, 3 ) );
+		hardal_assert_false( isset( $payload['items'][1]['coupon'] ) );
+		hardal_assert_false( isset( $payload['items'][1]['discount'] ) );
+		$module->capture_form_add( 'key', 17, 2, 0 );
+		$module->ajax_session();
+		$event = $GLOBALS['hardal_test']['json']['events'][0];
+		hardal_assert_same( 'add_to_cart', $event['event'] );
+		hardal_assert_same( 6.667, $event['payload']['value'] );
+		hardal_assert_item_fields( $event['payload']['items'][0] );
+		hardal_assert_same( 2, $event['payload']['items'][0]['quantity'] );
+		hardal_assert_same( 'KWD', $event['payload']['currency'] );
+	}
+);
+
+hardal_test(
+	'variation identity uses the raw SKU, variable parents use the minimum price, and phone is numeric',
+	static function () {
+		$product = new class() extends Hardal_Analytics_Test_Product {
+			public function get_sku( $context = 'view' ) {
+				return 'edit' === $context ? '' : 'PARENT';
+			}
+			public function get_variation_prices( $display ) {
+				return array( 'price' => array( 43 => 12.75 ) );
+			}
+		};
+		$product->id = 42;
+		$product->type = 'variation';
+		$item = Hardal_Analytics_WooCommerce_Items::item_from_product( $product, 1, null );
+		hardal_assert_same( '42', $item['item_id'] );
+		$product->type = 'variable';
+		$GLOBALS['hardal_test']['products'][43] = new Hardal_Analytics_Test_Product();
+		hardal_assert_same( 12.75, Hardal_Analytics_WooCommerce_Items::view_item( $product, 'USD' )['value'] );
+		$identity = Hardal_Analytics_WooCommerce_Items::identity( 42, array( 'phone' => '+1 (415) 555-1234' ) );
+		hardal_assert_same( 14155551234.0, (float) $identity['traits']['phone'] );
+		hardal_assert_true( is_int( $identity['traits']['phone'] ) || is_float( $identity['traits']['phone'] ) );
+	}
+);
+
+hardal_test(
+	'empty carts, malformed requests, invalid currency and cross-parent variation IDs do not issue events',
+	static function () {
+		hardal_test_set_option( hardal_test_ready_woo_settings() );
+		$module = new Hardal_Analytics_WooCommerce_Module();
+		$GLOBALS['hardal_test']['woocommerce'] = (object) array( 'cart' => new Hardal_Analytics_Test_Cart() );
+		hardal_test_post();
+		$module->ajax_view_cart();
+		hardal_assert_same( null, $GLOBALS['hardal_test']['json']['event'] );
+		$parent = new Hardal_Analytics_Test_Product();
+		$parent->id = 42;
+		$child = new Hardal_Analytics_Test_Product();
+		$child->id = 43;
+		$child->parent_id = 42;
+		$child->type = 'variation';
+		$GLOBALS['hardal_test']['products'] = array( 42 => $parent, 43 => $child );
+		$_REQUEST = array( 'product_id' => '44', 'variation_id' => '43' );
+		$module->ajax_add_to_cart();
+		hardal_assert_same( null, $GLOBALS['hardal_test']['json']['event'] );
+		$_REQUEST = array( 'product_id' => '42', 'nonce' => array() );
+		$module->ajax_view_item();
+		hardal_assert_same( null, $GLOBALS['hardal_test']['json']['event'] );
+		$_REQUEST = array( 'product_id' => '42' );
+		$GLOBALS['hardal_test']['currency'] = 'INVALID';
+		$module->ajax_view_item();
+		hardal_assert_same( null, $GLOBALS['hardal_test']['json']['event'] );
+	}
+);
+
+hardal_test(
+	'order totals preserve fees, deleted variations and the precision of a different currency',
+	static function () {
+		$order = new class() extends Hardal_Analytics_Test_Order {
+			public function get_total() {
+				return '30.123';
+			}
+		};
+		$line = new class() extends Hardal_Analytics_Test_Line {
+			public function get_variation_id() {
+				return 77;
+			}
+			public function get_product_id() {
+				return 42;
+			}
+			public function get_name() {
+				return 'Former product';
+			}
+		};
+		$line->total = 21;
+		$line->qty = 3;
+		$order->items = array( $line );
+		$order->number = 'ORD';
+		$order->currency = 'KWD';
+		$order->tax = 3.001;
+		$order->shipping = 5.002;
+		$payload = Hardal_Analytics_WooCommerce_Items::purchase( $order );
+		hardal_assert_same( 22.12, $payload['value'] );
+		hardal_assert_same( 3.001, $payload['tax'] );
+		hardal_assert_same( 5.002, $payload['shipping'] );
+		hardal_assert_same( '77', $payload['items'][0]['item_id'] );
+		hardal_assert_same( 'Former product', $payload['items'][0]['item_name'] );
+		hardal_assert_item_fields( $payload['items'][0] );
+	}
+);
+
+hardal_test(
+	'catalog sale prices exclude tax and use store decimals',
+	static function () {
+		$product = new class() extends Hardal_Analytics_Test_Product {
+			public function is_on_sale() {
+				return true;
+			}
+			public function get_regular_price() {
+				return 119.88;
+			}
+		};
+		$GLOBALS['hardal_test']['tax_multiplier'] = 1.2;
+		$GLOBALS['hardal_test']['decimals'] = 0;
+		$product->id = 42;
+		$product->price = 95.88;
+		$payload = Hardal_Analytics_WooCommerce_Items::add_to_cart( $product, 2, 'JPY' );
+		hardal_assert_same( 160.0, $payload['value'] );
+		hardal_assert_same( 80.0, $payload['items'][0]['price'] );
+		hardal_assert_item_fields( $payload['items'][0] );
+	}
+);
+
+hardal_test(
+	'private cart endpoints reject cross-site requests even with a live cart',
+	static function () {
+		hardal_test_set_option( hardal_test_ready_woo_settings() );
+		$module = new Hardal_Analytics_WooCommerce_Module();
+		$cart = new Hardal_Analytics_Test_Cart();
+		$product = new Hardal_Analytics_Test_Product();
+		$product->id = 50;
+		$cart->lines = array( array( 'data' => $product, 'quantity' => 1, 'line_total' => 10 ) );
+		$GLOBALS['hardal_test']['woocommerce'] = (object) array( 'cart' => $cart );
+		$_REQUEST = array();
+		foreach ( array( 'ajax_view_cart', 'ajax_begin_checkout' ) as $method ) {
+			hardal_test_post();
+			$_SERVER['HTTP_ORIGIN'] = 'https://unrelated.example.org';
+			$module->$method();
+			hardal_assert_same( null, $GLOBALS['hardal_test']['json']['event'] );
+			hardal_test_post();
+			$module->$method();
+			hardal_assert_same( 10.0, $GLOBALS['hardal_test']['json']['payload']['value'] );
+		}
+	}
+);
+
+function is_user_member_of_blog( $id, $site ) {
+	return ! empty( $GLOBALS['hardal_test']['members'][ $site ][ $id ] );
+}
+
+hardal_test(
+	'multisite requires local membership and never attributes network billing metadata to a site',
+	static function () {
+		update_user_meta( 42, 'billing_email', 'elsewhere@example.org' );
+		update_user_meta( 42, 'billing_first_name', 'Elsewhere' );
+		update_user_meta( 42, 'billing_city', 'Paris' );
+		$single = Hardal_Analytics_WooCommerce_Module::identity_for_user( 42 );
+		hardal_assert_same( 'Paris', $single['traits']['city'] );
+		$GLOBALS['hardal_test']['wp']['multisite'] = true;
+		$GLOBALS['hardal_test']['site'] = 2;
+		$GLOBALS['hardal_test']['members'][1][42] = true;
+		hardal_assert_same( null, Hardal_Analytics_WooCommerce_Module::identity_for_user( 42 ) );
+		$GLOBALS['hardal_test']['members'][2][42] = true;
+		$identity = Hardal_Analytics_WooCommerce_Module::identity_for_user( 42 );
+		hardal_assert_same( array( 'email' => 'buyer@example.org' ), $identity['traits'] );
+	}
+);
+
+hardal_test(
+	'Store API additions use the confirmed increment and recalculated price without duplicating classic adds',
+	static function () {
+		hardal_test_post();
+		hardal_test_set_option( hardal_test_ready_woo_settings() );
+		$module = new Hardal_Analytics_WooCommerce_Module();
+		$module->register_hooks( new Hardal_Analytics_Plugin() );
+		$cart = new Hardal_Analytics_Test_Cart();
+		$GLOBALS['hardal_test']['woocommerce'] = (object) array( 'cart' => $cart, 'session' => new Hardal_Test_Woo_Session() );
+		$product = new Hardal_Analytics_Test_Product();
+		$product->id = 42;
+		$cart->lines['x'] = array( 'data' => $product, 'quantity' => 5, 'line_total' => 30 );
+		do_action( 'woocommerce_store_api_validate_add_to_cart', $product, array( 'quantity' => 2 ) );
+		do_action( 'woocommerce_after_cart_item_quantity_update', 'x', 5, 3, $cart );
+		$cart->lines['x']['line_total'] = 40;
+		do_action( 'woocommerce_cart_item_set_quantity', 'x', 5, $cart );
+		$module->ajax_session();
+		$events = $GLOBALS['hardal_test']['json']['events'];
+		hardal_assert_same( array( 'add_to_cart' ), array_column( $events, 'event' ) );
+		hardal_assert_same( 2, $events[0]['payload']['items'][0]['quantity'] );
+		hardal_assert_same( 16.0, $events[0]['payload']['value'] );
+		do_action( 'woocommerce_after_cart_item_quantity_update', 'x', 4, 5, $cart );
+		do_action( 'woocommerce_cart_item_set_quantity', 'x', 4, $cart );
+		do_action( 'woocommerce_after_cart_item_quantity_update', 'x', 5, 4, $cart );
+		do_action( 'woocommerce_cart_item_set_quantity', 'x', 5, $cart );
+		do_action( 'woocommerce_add_to_cart', 'x', 42, 1, 0 );
+		$module->ajax_session();
+		hardal_assert_same( 1, count( $GLOBALS['hardal_test']['json']['events'] ) );
+	}
+);
+
+hardal_test(
+	'grouped forms confirm only children of the submitted group after totals are calculated',
+	static function () {
+		hardal_test_post();
+		hardal_test_set_option( hardal_test_ready_woo_settings() );
+		$module = new Hardal_Analytics_WooCommerce_Module();
+		$cart = new Hardal_Analytics_Test_Cart();
+		$GLOBALS['hardal_test']['woocommerce'] = (object) array( 'cart' => $cart, 'session' => new Hardal_Test_Woo_Session() );
+		$group = new class() extends Hardal_Analytics_Test_Product {
+			public function get_children() {
+				return array( 42, 43 );
+			}
+		};
+		$group->type = 'grouped';
+		$GLOBALS['hardal_test']['products'][50] = $group;
+		$_REQUEST = array( 'add-to-cart' => '50' );
+		foreach ( array( 42, 43, 44 ) as $id ) {
+			$product = new Hardal_Analytics_Test_Product();
+			$product->id = $id;
+			$cart->lines[ $id ] = array( 'data' => $product, 'quantity' => 1 );
+			$module->capture_form_add( $id, $id, 1, 0 );
+		}
+		$module->ajax_session();
+		hardal_assert_same( array(), $GLOBALS['hardal_test']['json']['events'] );
+		$cart->lines[42]['quantity'] = 2;
+		$cart->lines[42]['line_total'] = 36;
+		$cart->lines[42]['line_subtotal'] = 40;
+		$cart->lines[43]['line_total'] = 15;
+		$cart->coupons = array( 'SAVE' );
+		$module->capture_deferred( $cart );
+		$module->capture_deferred( $cart );
+		$module->ajax_session();
+		$payloads = array_column( $GLOBALS['hardal_test']['json']['events'], 'payload' );
+		hardal_assert_same( array( 18.0, 15.0 ), array_column( $payloads, 'value' ) );
+		hardal_assert_item_fields( $payloads[0]['items'][0] );
+		hardal_assert_same( array( '42', '43' ), array_column( array_merge( ...array_column( $payloads, 'items' ) ), 'item_id' ) );
+	}
+);
+
+hardal_test(
+	'variable catalog prices compare each visible variation after its own tax is removed',
+	static function () {
+		$product = new class() extends Hardal_Analytics_Test_Product {
+			public function get_variation_prices( $display ) {
+				return array( 'price' => array( 2 => 105, 3 => 114, 4 => 90 ) );
+			}
+			public function get_variation_price( $which, $display ) {
+				return 105;
+			}
+		};
+		$product->id = 1;
+		$product->type = 'variable';
+		$GLOBALS['hardal_test']['rates'] = array( 1 => 1.2, 2 => 1.05, 3 => 1.2 );
+		foreach ( array( 2, 3 ) as $id ) {
+			$child = new Hardal_Analytics_Test_Product();
+			$child->id = $id;
+			$GLOBALS['hardal_test']['products'][ $id ] = $child;
+		}
+		hardal_assert_same( 95.0, Hardal_Analytics_WooCommerce_Items::view_item( $product, 'GBP' )['value'] );
+		unset( $GLOBALS['hardal_test']['products'][3] );
+		hardal_assert_same( 100.0, Hardal_Analytics_WooCommerce_Items::view_item( $product, 'GBP' )['value'] );
+	}
+);
+
+function wp_strip_all_tags( $value ) {
+	return strip_tags( $value );
+}
+
+hardal_test(
+	'list payloads keep repeated public products and skip missing products',
+	static function () {
+		hardal_test_set_option( hardal_test_ready_woo_settings() );
+		$module = new Hardal_Analytics_WooCommerce_Module();
+		$product = new Hardal_Analytics_Test_Product();
+		$product->id = 42;
+		$GLOBALS['hardal_test']['products'][42] = $product;
+		$_REQUEST = array( 'product_ids' => '42,99,42' );
+		$module->ajax_item_list();
+		hardal_assert_same( array( '42', '42' ), array_column( $GLOBALS['hardal_test']['json']['payload']['items'], 'item_id' ) );
+	}
+);
+
+function hardal_test_guest_order() {
+	hardal_test_set_option( hardal_test_ready_woo_settings() );
+	hardal_test_post();
+	$order = new class() extends Hardal_Analytics_Test_Order {
+		public $created;
+		public function get_id() { return 90; }
+		public function get_customer_id() { return 0; }
+		public function get_date_created() { return $this->created; }
+		public function get_billing_email() { return 'buyer@example.org'; }
+	};
+	$order->number = '90';
+	$order->key = 'test-key';
+	$line = new Hardal_Analytics_Test_Line();
+	$line->product = new Hardal_Analytics_Test_Product();
+	$line->product->id = 42;
+	$order->items = array( $line );
+	$GLOBALS['hardal_test']['orders'][90] = $order;
+	$GLOBALS['hardal_test']['woocommerce'] = (object) array( 'session' => new Hardal_Test_Woo_Session() );
+	$_REQUEST = array( 'order_id' => '90', 'key' => 'test-key', 'email' => 'buyer@example.org' );
+	return $order;
+}
+
+hardal_test(
+	'guest purchases require a matching key and a creation date within the filtered order-received grace period',
+	static function () {
+		$module = new Hardal_Analytics_WooCommerce_Module();
+		$order = hardal_test_guest_order();
+		WC()->session->set( 'customer', array( 'email' => 'buyer@example.org' ) );
+		foreach ( array( null, new DateTime( '-11 minutes' ), new DateTime( '+1 minute' ) ) as $created ) {
+			$order->created = $created;
+			$module->ajax_purchase();
+			hardal_assert_same( null, $GLOBALS['hardal_test']['json']['payload'] );
+		}
+		add_filter(
+			'woocommerce_order_email_verification_grace_period',
+			static function ( $seconds ) {
+				hardal_assert_same( 600, $seconds );
+				return 3600;
+			}
+		);
+		$order->created = new DateTime( '-11 minutes' );
+		$module->ajax_purchase();
+		hardal_assert_same( null, $GLOBALS['hardal_test']['json']['payload'] );
+		$order->created = new DateTime( '-9 minutes' );
+		$_REQUEST['key'] = 'wrong';
+		$module->ajax_purchase();
+		hardal_assert_same( null, $GLOBALS['hardal_test']['json']['payload'] );
+		$_REQUEST['key'] = $order->key;
+		$GLOBALS['hardal_test']['customer'] = 42;
+		$module->ajax_purchase();
+		hardal_assert_same( null, $GLOBALS['hardal_test']['json']['payload'] );
+		$GLOBALS['hardal_test']['customer'] = 0;
+		$module->ajax_purchase();
+		hardal_assert_same( 'purchase', $GLOBALS['hardal_test']['json']['event'] );
+		$order->meta = array();
+		add_filter(
+			'woocommerce_order_email_verification_grace_period',
+			static function ( $seconds, $actual, $context ) use ( $order ) {
+				hardal_assert_same( 3600, $seconds );
+				hardal_assert_same( $order, $actual );
+				hardal_assert_same( 'order-received', $context );
+				return 60;
+			},
+			10,
+			3
+		);
+		$module->ajax_purchase();
+		hardal_assert_same( null, $GLOBALS['hardal_test']['json']['payload'] );
+		$order->created = new DateTime( '-30 seconds' );
+		$module->ajax_purchase();
+		hardal_assert_same( 'purchase', $GLOBALS['hardal_test']['json']['event'] );
+	}
+);
+
+hardal_test(
+	'account deliveries belong to the newly issued authentication session and are consumed only once',
+	static function () {
+		hardal_test_post();
+		hardal_test_set_option( hardal_test_ready_woo_settings() );
+		$module = new Hardal_Analytics_WooCommerce_Module();
+		$GLOBALS['hardal_test']['customer'] = 53;
+		$_REQUEST = array();
+		foreach ( array( 'first', 'second', 'second' ) as $session ) {
+			$module->on_logged_in_cookie( '', 0, 0, 53, 'logged_in', $session );
+			$module->on_login( '', (object) array( 'ID' => 53 ) );
+		}
+		$GLOBALS['hardal_test']['auth'] = 'other';
+		$module->ajax_session();
+		hardal_assert_same( array(), $GLOBALS['hardal_test']['json']['events'] );
+		$GLOBALS['hardal_test']['auth'] = 'second';
+		$module->ajax_session();
+		$events = $GLOBALS['hardal_test']['json']['events'];
+		hardal_assert_same( array( 'login', 'login' ), array_column( $events, 'event' ) );
+		$module->ajax_session();
+		hardal_assert_same( array(), $GLOBALS['hardal_test']['json']['events'] );
+	}
+);
+
+hardal_test(
+	'filtered confirmation slug and a selected variation use the effective URL and net price',
+	static function () {
+		hardal_test_set_option( hardal_test_ready_woo_settings() );
+		$query = new class() {
+			public function get_query_vars() { return array( 'order-received' => 'teşekkür' ); }
+		};
+		$GLOBALS['hardal_test']['woocommerce'] = (object) array( 'query' => $query );
+		$module = new Hardal_Analytics_WooCommerce_Module();
+		$module->enqueue_script();
+		$attrs = apply_filters( 'wp_script_attributes', array( 'id' => $module::SCRIPT_HANDLE . '-js' ) );
+		hardal_assert_same( 'teşekkür', $attrs['data-hardal-order-received'] );
+		$parent = new Hardal_Analytics_Test_Product();
+		$variant = new Hardal_Analytics_Test_Product();
+		$variant->type = 'variation';
+		$variant->parent_id = 42;
+		$variant->id = 55;
+		$variant->price = 108;
+		$variant->sku = 'BLUE';
+		$GLOBALS['hardal_test']['tax_multiplier'] = 1.2;
+		$GLOBALS['hardal_test']['products'] = array( 42 => $parent, 55 => $variant );
+		$_REQUEST = array( 'product_id' => '55' );
+		$module->ajax_view_item();
+		$item = $GLOBALS['hardal_test']['json']['payload']['items'][0];
+		hardal_assert_same( 'BLUE', $item['item_id'] );
+		hardal_assert_item_fields( $item );
+		hardal_assert_same( 90.0, $item['price'] );
+	}
+);
+
+hardal_test(
+	'fractional quantities represent the whole measured line or delta as one item with its actual total',
+	static function () {
+		$product = new Hardal_Analytics_Test_Product();
+		$product->price = 10;
+		$line = new Hardal_Analytics_Test_Line();
+		$line->product = $product;
+		$line->qty = 2.5;
+		$line->total = 20;
+		$order = new Hardal_Analytics_Test_Order();
+		$order->number = '100';
+		$order->items = array( $line );
+		$cart = array( 'data' => $product, 'quantity' => 2.5, 'line_total' => 20, 'line_subtotal' => 25 );
+		foreach ( array( Hardal_Analytics_WooCommerce_Items::purchase( $order ), Hardal_Analytics_WooCommerce_Items::remove_from_cart( $cart, 'USD' ) ) as $payload ) {
+			hardal_assert_same( 1, $payload['items'][0]['quantity'] );
+			hardal_assert_same( 20.0, $payload['items'][0]['price'] );
+			hardal_assert_item_fields( $payload['items'][0] );
+		}
+		$delta = Hardal_Analytics_WooCommerce_Items::cart_change( $cart, 'USD', 0.5 );
+		hardal_assert_same( 4.0, $delta['value'] );
+		hardal_assert_same( 4.0, $delta['items'][0]['price'] );
+		$add = Hardal_Analytics_WooCommerce_Items::add_to_cart( $product, 1.5, 'USD' );
+		hardal_assert_same( 15.0, $add['items'][0]['price'] );
+	}
+);
+
+hardal_test(
+	'identify omits empty traits and account events fire once',
+	static function () {
+		$identity = Hardal_Analytics_WooCommerce_Items::identity(
+			42,
+			array(
+				'email'     => 'alex@example.com',
+				'firstName' => 'Alex',
+				'lastName'  => ' ',
+				'phone'     => '',
+				'city'      => 'Izmir',
+			)
+		);
+		hardal_assert_same( '42', $identity['userId'] );
+		hardal_assert_same( 'alex@example.com', $identity['traits']['email'] );
+		hardal_assert_same( 'Alex', $identity['traits']['firstName'] );
+		hardal_assert_same( 'Izmir', $identity['traits']['city'] );
+		hardal_assert_false( isset( $identity['traits']['lastName'] ) );
+		hardal_assert_false( isset( $identity['traits']['phone'] ) );
+		hardal_assert_same( null, Hardal_Analytics_WooCommerce_Items::identity( 0, array( 'email' => 'a@b.c' ) ) );
+
+		hardal_test_post();
+		hardal_test_set_option( hardal_test_ready_woo_settings() );
+		$GLOBALS['hardal_test']['customer'] = 42;
+		$module = new Hardal_Analytics_WooCommerce_Module();
+		$module->on_created_customer( 42 );
+		$module->on_logged_in_cookie( '', 0, 0, 42, 'logged_in', wp_get_session_token() );
+		$module->on_login( 'buyer', (object) array( 'ID' => 42 ) );
+		$module->ajax_session();
+		$events = $GLOBALS['hardal_test']['json']['events'];
+		hardal_assert_same( 'sign_up', $events[0]['event'] );
+		hardal_assert_same( array( 'method' => 'WordPress' ), $events[0]['payload'] );
+		hardal_assert_same( 'login', $events[1]['event'] );
+		hardal_assert_same( array( 'method' => 'WordPress' ), $events[1]['payload'] );
+		$module->ajax_session();
+		hardal_assert_same( array(), $GLOBALS['hardal_test']['json']['events'] );
+
+		$off = hardal_test_ready_woo_settings();
+		$off['identify_enabled'] = false;
+		$off['woocommerce_enabled'] = false;
+		hardal_assert_true( Hardal_Analytics_WooCommerce_Module::should_enqueue_script( true, $off, array() ) );
+		hardal_assert_false( Hardal_Analytics_WooCommerce_Module::is_active( true, $off, array() ) );
+	}
+);
+
+hardal_test(
+	'outside grace only the matching classic or Blocks session order and order key unlock a guest purchase',
+	static function () {
+		$module = new Hardal_Analytics_WooCommerce_Module();
+		foreach ( array( 'order_awaiting_payment', 'store_api_draft_order' ) as $field ) {
+			$order = hardal_test_guest_order();
+			$order->created = new DateTime( '-1 day' );
+			$session = WC()->session;
+			$session->set( $field, 91 );
+			$module->ajax_purchase();
+			hardal_assert_same( null, $GLOBALS['hardal_test']['json']['payload'] );
+			$session->set( $field, '90' );
+			WC()->session = new Hardal_Test_Woo_Session();
+			$module->ajax_purchase();
+			hardal_assert_same( null, $GLOBALS['hardal_test']['json']['payload'] );
+			WC()->session = $session;
+			$_REQUEST['key'] = 'wrong';
+			$module->ajax_purchase();
+			hardal_assert_same( null, $GLOBALS['hardal_test']['json']['payload'] );
+			hardal_assert_same( 0, $order->saved );
+			$_REQUEST['key'] = $order->key;
+			$module->ajax_purchase();
+			hardal_assert_same( 'purchase', $GLOBALS['hardal_test']['json']['event'] );
+		}
+	}
+);
+
+hardal_test(
+	'an expired same-origin session nonce returns a replacement without consuming events or exposing identity',
+	static function () {
+		hardal_test_set_option( hardal_test_ready_woo_settings() );
+		hardal_test_post();
+		$module = new Hardal_Analytics_WooCommerce_Module();
+		$GLOBALS['hardal_test']['customer'] = 42;
+		$module->on_logged_in_cookie( '', 0, 0, 42, 'logged_in', wp_get_session_token() );
+		$module->on_login( 'buyer', (object) array( 'ID' => 42 ) );
+		$_REQUEST = array( 'identify' => '1' );
+		$_POST['nonce'] = 'expired';
+		$_SERVER['HTTP_ORIGIN'] = 'https://elsewhere.example';
+		$module->ajax_session();
+		hardal_assert_false( isset( $GLOBALS['hardal_test']['json']['nonce'] ) );
+		$_SERVER['HTTP_ORIGIN'] = 'https://example.com';
+		$module->ajax_session();
+		$error = $GLOBALS['hardal_test']['json'];
+		hardal_assert_same( 403, $GLOBALS['hardal_test']['error_status'] ?? null );
+		hardal_assert_same( 'invalid_nonce', $error['code'] );
+		hardal_assert_same( null, $error['identify'] );
+		hardal_assert_same( array(), $error['events'] );
+		$_POST['nonce'] = $error['nonce'];
+		$module->ajax_session();
+		hardal_assert_same( '42', $GLOBALS['hardal_test']['json']['identify']['userId'] );
+		hardal_assert_same( array( 'login' ), array_column( $GLOBALS['hardal_test']['json']['events'], 'event' ) );
+	}
+);
+
+hardal_test(
+	'nonce comes from a same-origin uncached POST for the current session',
+	static function () {
+		hardal_test_set_option( hardal_test_ready_woo_settings() );
+		$module = new Hardal_Analytics_WooCommerce_Module();
+		hardal_test_post();
+		unset( $_POST['nonce'] );
+		$module->ajax_nonce();
+		hardal_assert_true( $GLOBALS['hardal_test']['nocache'] );
+		hardal_assert_true( wp_verify_nonce( $GLOBALS['hardal_test']['json']['nonce'], 'hardal_analytics_woocommerce' ) );
+		$_SERVER['HTTP_ORIGIN'] = 'https://elsewhere.example';
+		$module->ajax_nonce();
+		hardal_assert_same( array(), $GLOBALS['hardal_test']['json'] );
+	}
+);
+
+hardal_test(
+	'disabled commerce still permits authenticated identify through admin AJAX and never records changes',
+	static function () {
+		$settings = hardal_test_ready_woo_settings();
+		$settings['woocommerce_enabled'] = false;
+		hardal_test_set_option( $settings );
+		$module = new Hardal_Analytics_WooCommerce_Module();
+		$module->register_hooks( new Hardal_Analytics_Plugin() );
+		$module->enqueue_script();
+		$attrs = apply_filters( 'wp_script_attributes', array( 'id' => $module::SCRIPT_HANDLE . '-js' ) );
+		hardal_assert_same( 'off', $attrs['data-hardal-commerce'] );
+		hardal_assert_same( admin_url( 'admin-ajax.php' ), $attrs['data-hardal-admin-ajax'] );
+		$cart = new Hardal_Analytics_Test_Cart();
+		$cart->lines['line'] = array( 'quantity' => 1, 'data' => new Hardal_Analytics_Test_Product() );
+		$GLOBALS['hardal_test']['woocommerce'] = (object) array( 'cart' => $cart, 'session' => new Hardal_Test_Woo_Session() );
+		$GLOBALS['hardal_test']['customer'] = 42;
+		do_action( 'woocommerce_add_to_cart', 'line', 42, 1, 0 );
+		do_action( 'woocommerce_remove_cart_item', 'line', $cart );
+		hardal_assert_same( null, WC()->session->get( 'hardal_changes' ) );
+		hardal_assert_true( empty( $GLOBALS['hardal_test']['transients'] ) );
+		hardal_test_post();
+		$_REQUEST = array( 'identify' => '1' );
+		do_action( 'wp_ajax_hardal_analytics_session' );
+		hardal_assert_same( '42', $GLOBALS['hardal_test']['json']['identify']['userId'] );
+		hardal_assert_same( array(), $GLOBALS['hardal_test']['json']['events'] );
+		$settings['identify_enabled'] = false;
+		hardal_test_set_option( $settings );
+		do_action( 'wp_ajax_hardal_analytics_session' );
+		hardal_assert_same( null, $GLOBALS['hardal_test']['json']['identify'] );
+	}
+);
+
+hardal_test(
+	'consuming cart changes skips expired entries and preserves the latest 50 confirmations',
+	static function () {
+		hardal_test_set_option( hardal_test_ready_woo_settings() );
+		hardal_test_post();
+		$module = new Hardal_Analytics_WooCommerce_Module();
+		$cart = new Hardal_Analytics_Test_Cart();
+		$GLOBALS['hardal_test']['woocommerce'] = (object) array( 'cart' => $cart, 'session' => new Hardal_Test_Woo_Session() );
+		$product = new Hardal_Analytics_Test_Product();
+		$product->id = 42;
+		$product->price = 2;
+		for ( $i = 1; $i <= 51; $i++ ) {
+			$cart->lines['line'] = array( 'data' => $product, 'quantity' => $i );
+			$module->capture_form_add( 'line', 42, $i, 0 );
+		}
+		hardal_assert_same( 0, WC()->session->writes );
+		$key = array_key_first( $GLOBALS['hardal_test']['transients'] );
+		hardal_assert_same( 300, $GLOBALS['hardal_test']['ttl'][ $key ] );
+		$changes = get_transient( $key );
+		hardal_assert_same( 50, count( $changes ) );
+		$first = array_key_first( $changes );
+		hardal_assert_same( 4.0, $changes[ $first ]['payload']['value'] );
+		$changes[ $first ]['expires'] = time() - 1;
+		set_transient( $key, $changes, 300 );
+		$GLOBALS['hardal_test']['site'] = 2;
+		$module->ajax_session();
+		hardal_assert_same( array(), $GLOBALS['hardal_test']['json']['events'] );
+		$GLOBALS['hardal_test']['site'] = 1;
+		$module->ajax_session();
+		hardal_assert_same( 0, WC()->session->writes );
+		hardal_assert_false( get_transient( $key ) );
+		hardal_assert_same( 49, count( $GLOBALS['hardal_test']['json']['events'] ) );
+		hardal_assert_same( 102.0, $GLOBALS['hardal_test']['json']['events'][48]['payload']['value'] );
+	}
+);
+
+hardal_test(
+	'classic cart and Store API edits report only the signed delta after repricing',
+	static function () {
+		hardal_test_set_option( hardal_test_ready_woo_settings() );
+		hardal_test_post();
+		$module = new Hardal_Analytics_WooCommerce_Module();
+		$module->register_hooks( new Hardal_Analytics_Plugin() );
+		$cart = new Hardal_Analytics_Test_Cart();
+		$GLOBALS['hardal_test']['woocommerce'] = (object) array( 'cart' => $cart, 'session' => new Hardal_Test_Woo_Session() );
+		$product = new Hardal_Analytics_Test_Product();
+		$product->id = 42;
+		$hook = 'internal_woocommerce_cart_item_updated_from_user_request';
+		foreach ( array( false, true ) as $rest ) {
+			$GLOBALS['hardal_test']['rest'] = $rest;
+			foreach ( array( array( 2, 5, 'add_to_cart' ), array( 5, 3, 'remove_from_cart' ) ) as list( $old, $new, $name ) ) {
+				$cart->lines['x'] = array( 'data' => $product, 'quantity' => $new, 'line_total' => 50 );
+				do_action( 'woocommerce_after_cart_item_quantity_update', 'x', $new, $old, $cart );
+				if ( $rest ) {
+					$cart->lines['x']['line_total'] = $new * 8;
+					do_action( 'woocommerce_after_calculate_totals', $cart );
+				}
+				do_action( 'woocommerce_cart_item_set_quantity', 'x', $new, $cart );
+				do_action( $hook, 'x', $new, $old, $cart );
+				if ( ! $rest ) {
+					$module->ajax_session();
+					hardal_assert_same( array(), $GLOBALS['hardal_test']['json']['events'] );
+					$cart->lines['x']['line_total'] = $new * 8;
+					do_action( 'woocommerce_after_calculate_totals', $cart );
+				}
+				$module->ajax_session();
+				$events = $GLOBALS['hardal_test']['json']['events'];
+				hardal_assert_same( array( $name ), array_column( $events, 'event' ) );
+				hardal_assert_same( abs( $new - $old ), $events[0]['payload']['items'][0]['quantity'] );
+				hardal_assert_same( 8.0 * abs( $new - $old ), $events[0]['payload']['value'] );
+			}
+			do_action( $hook, 'x', 3, 3, $cart );
+			do_action( 'woocommerce_remove_cart_item', 'x', $cart );
+			unset( $cart->lines['x'] );
+			do_action( $hook, 'x', 0, 3, $cart );
+			do_action( 'woocommerce_after_calculate_totals', $cart );
+			$module->ajax_session();
+			hardal_assert_same( array( 'remove_from_cart' ), array_column( $GLOBALS['hardal_test']['json']['events'], 'event' ) );
+		}
+	}
+);
+
+hardal_test(
+	'classic and Store API guest checkouts survive cart cleanup only in the original session with the right key',
+	static function () {
+		$module = new Hardal_Analytics_WooCommerce_Module();
+		$module->register_hooks( new Hardal_Analytics_Plugin() );
+		foreach ( array( 'woocommerce_checkout_order_processed', 'woocommerce_store_api_checkout_order_processed' ) as $hook ) {
+			$order = hardal_test_guest_order();
+			$order->created = new DateTime( '-30 minutes' );
+			$session = WC()->session;
+			do_action( $hook, 'woocommerce_checkout_order_processed' === $hook ? 90 : $order );
+			$session->set( 'order_awaiting_payment', null );
+			$session->set( 'store_api_draft_order', null );
+			WC()->session = new Hardal_Test_Woo_Session();
+			$module->ajax_purchase();
+			hardal_assert_same( null, $GLOBALS['hardal_test']['json']['payload'] );
+			WC()->session = $session;
+			$_REQUEST['key'] = 'wrong';
+			$module->ajax_purchase();
+			hardal_assert_same( null, $GLOBALS['hardal_test']['json']['payload'] );
+			$_REQUEST['key'] = $order->key;
+			$module->ajax_purchase();
+			hardal_assert_same( 'purchase', $GLOBALS['hardal_test']['json']['event'], $hook );
+		}
+	}
+);
+
+hardal_test(
+	'classic Undo records the full restored quantity after cart totals are recalculated',
+	static function () {
+		hardal_test_set_option( hardal_test_ready_woo_settings() );
+		hardal_test_post();
+		$module = new Hardal_Analytics_WooCommerce_Module();
+		$cart = new Hardal_Analytics_Test_Cart();
+		$GLOBALS['hardal_test']['woocommerce'] = (object) array( 'cart' => $cart, 'session' => new Hardal_Test_Woo_Session() );
+		$product = new Hardal_Analytics_Test_Product();
+		$product->id = 42;
+		$cart->lines['line'] = array( 'data' => $product, 'quantity' => 3, 'line_total' => 30, 'line_subtotal' => 30 );
+		$module->register_hooks( new Hardal_Analytics_Plugin() );
+		do_action( 'woocommerce_remove_cart_item', 'line', $cart );
+		add_action(
+			'woocommerce_cart_item_restored',
+			static function ( $key, $cart ) {
+				$cart->lines[ $key ]['line_total'] = 24;
+			},
+			20,
+			2
+		);
+		do_action( 'woocommerce_cart_item_restored', 'line', $cart );
+		$module->ajax_session();
+		$events = $GLOBALS['hardal_test']['json']['events'];
+		hardal_assert_same( array( 'remove_from_cart', 'add_to_cart' ), array_column( $events, 'event' ) );
+		hardal_assert_same( 3, $events[1]['payload']['items'][0]['quantity'] );
+		hardal_assert_same( 24.0, $events[1]['payload']['value'] );
 	}
 );

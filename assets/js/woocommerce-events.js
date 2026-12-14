@@ -1,10 +1,8 @@
 /**
- * Hardal WooCommerce events.
+ * Hardal lead and WooCommerce events.
  *
- * Queues view_item, add_to_cart, begin_checkout, and purchase, then calls
- * hrd.track after tracker.js is ready. The file is the same for every visitor.
- * Payloads come from uncached wc-ajax responses, button data attributes, or
- * cart snapshots after WooCommerce block events. Consent stays in consent-bridge.js.
+ * Public products and private session events come from uncached requests.
+ * The tracker handles anonymous collection. Identity requires consent.
  */
 (function (root, factory) {
 	'use strict';
@@ -21,9 +19,7 @@
 })(typeof window !== 'undefined' ? window : undefined, function () {
 	'use strict';
 
-	var DEFAULT_HRD_ATTEMPTS = 200;
-	var DEFAULT_INTERVAL_MS = 50;
-	var STORAGE_KEY = 'hardalAnalyticsWooQueue';
+	var SELECTION_KEY = 'hardalAnalyticsSelectItem:';
 
 	/**
 	 * @param {Window} win
@@ -32,34 +28,27 @@
 	 */
 	function createQueue(win, options) {
 		var settings = options || {};
-		var setIntervalFn = settings.setInterval || function (fn, ms) {
-			return win.setInterval(fn, ms);
-		};
-		var clearIntervalFn = settings.clearInterval || function (id) {
-			win.clearInterval(id);
-		};
-		var maxHrdAttempts = settings.maxHrdAttempts || DEFAULT_HRD_ATTEMPTS;
-		var intervalMs = settings.intervalMs || DEFAULT_INTERVAL_MS;
+		var timers = settings.setInterval ? settings : win;
 		var queue = [];
-		var waiting = false;
-		var attempts = 0;
+		var whenReady;
 		var timer = null;
 
 		function ready() {
-			return !!(win.hrd && typeof win.hrd.track === 'function');
-		}
-
-		function stopTimer() {
-			if (timer !== null) {
-				clearIntervalFn(timer);
-				timer = null;
+			var bridge = win.hardalAnalyticsConsent;
+			if (bridge && bridge.syncFromWp) {
+				bridge.syncFromWp();
 			}
-			waiting = false;
+			return !!(win.hrd && typeof win.hrd.track === 'function' && (!bridge || bridge.flush()));
 		}
 
 		function flush() {
 			if (!ready()) {
 				return false;
+			}
+			if (whenReady) {
+				var callback = whenReady;
+				whenReady = null;
+				callback();
 			}
 			while (queue.length) {
 				try {
@@ -72,37 +61,40 @@
 			return true;
 		}
 
-		function startTimer() {
-			if (waiting) {
-				return;
-			}
-			waiting = true;
-			attempts = 0;
-			timer = setIntervalFn(function () {
-				attempts += 1;
-				if (flush() || attempts >= maxHrdAttempts) {
-					stopTimer();
-				}
-			}, intervalMs);
-		}
-
 		function pump() {
 			if (flush()) {
-				stopTimer();
-				return;
+				if (timer !== null) {
+					timers.clearInterval(timer);
+					timer = null;
+				}
+			} else if (timer === null && timers.setInterval) {
+				var attempts = 0;
+				timer = timers.setInterval(function () {
+					attempts++;
+					if (flush() || attempts >= (settings.maxHrdAttempts || 200)) {
+						timers.clearInterval(timer);
+						timer = null;
+					}
+				}, 50);
 			}
-			startTimer();
 		}
 
 		function enqueue(name, payload) {
 			if (!name || !payload) {
 				return;
 			}
+			if (queue.length >= 100) {
+				queue.shift();
+			}
 			queue.push({ name: name, payload: payload });
 			pump();
 		}
 
 		return {
+			whenReady: function (callback) {
+				whenReady = callback;
+				pump();
+			},
 			enqueue: enqueue,
 			flush: flush,
 			pending: function () {
@@ -112,88 +104,12 @@
 	}
 
 	/**
-	 * @param {number} price
-	 * @return {number}
-	 */
-	function money(price) {
-		var value = parseFloat(price);
-		if (isNaN(value)) {
-			value = 0;
-		}
-		return Math.round(value * 100) / 100;
-	}
-
-	/**
 	 * @param {Element|Object} element
 	 * @param {string} name
 	 * @return {string}
 	 */
 	function attr(element, name) {
-		if (!element) {
-			return '';
-		}
-		if (typeof element.getAttribute === 'function') {
-			var value = element.getAttribute(name);
-			if (value) {
-				return value;
-			}
-		}
-		if (element.attrs && element.attrs[name]) {
-			return String(element.attrs[name]);
-		}
-		return '';
-	}
-
-	/**
-	 * @param {Element|Object} button
-	 * @param {number|string=} quantityOverride
-	 * @return {Object|null}
-	 */
-	function payloadFromButton(button, quantityOverride) {
-		var element = button && button.jquery ? button[0] : button;
-		if (element && element.get) {
-			element = element.get(0);
-		}
-		var quantity = parseInt(quantityOverride || attr(element, 'data-quantity') || '1', 10);
-		if (!quantity || quantity < 1) {
-			quantity = 1;
-		}
-		var price = money(attr(element, 'data-hardal-price'));
-		var item = {
-			item_id: attr(element, 'data-hardal-item-id') || attr(element, 'data-product_id') || attr(element, 'data-product-id'),
-			item_name: attr(element, 'data-hardal-item-name'),
-			price: price,
-			quantity: quantity
-		};
-		var category = attr(element, 'data-hardal-item-category');
-		var brand = attr(element, 'data-hardal-item-brand');
-		if (category) {
-			item.item_category = category;
-		}
-		if (brand) {
-			item.item_brand = brand;
-		}
-		if (!item.item_id) {
-			return null;
-		}
-		return {
-			currency: attr(element, 'data-hardal-currency'),
-			value: money(price * quantity),
-			items: [item]
-		};
-	}
-
-	/**
-	 * @param {Object} queue
-	 * @param {Element|Object} button
-	 * @param {number|string=} quantity
-	 * @return {void}
-	 */
-	function onAddedToCart(queue, button, quantity) {
-		var payload = payloadFromButton(button, quantity);
-		if (payload) {
-			queue.enqueue('add_to_cart', payload);
-		}
+		return element && element.getAttribute ? element.getAttribute(name) || '' : '';
 	}
 
 	/**
@@ -205,11 +121,17 @@
 		if (!location) {
 			return null;
 		}
-		var slug = endpoint || 'order-received';
-		var escaped = slug.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-		var match = (location.pathname || '').match(new RegExp('/' + escaped + '/([0-9]+)/?$'));
 		var search = location.search || '';
-		var id = match ? match[1] : queryValue(search, slug);
+		var parts = (location.pathname || '').replace(/\/$/, '').split('/');
+		var id = parts.pop();
+		try {
+			var slug = decodeURIComponent(endpoint || 'order-received');
+			if (decodeURIComponent(parts.pop() || '') !== slug) {
+				id = queryValue(search, slug);
+			}
+		} catch (err) {
+			return null;
+		}
 		var key = queryValue(search, 'key');
 		if (!/^[1-9][0-9]*$/.test(id) || !key) {
 			return null;
@@ -239,407 +161,493 @@
 	 * @return {string}
 	 */
 	function wcAjaxUrl(home, action, params) {
-		var base = home || '/';
-		if (base.charAt(base.length - 1) !== '/') {
-			base += '/';
-		}
-		var url = base + '?wc-ajax=' + encodeURIComponent(action);
-		var key;
-		for (key in params) {
-			if (Object.prototype.hasOwnProperty.call(params, key) && params[key] !== undefined && params[key] !== null && params[key] !== '') {
-				url += '&' + encodeURIComponent(key) + '=' + encodeURIComponent(String(params[key]));
+		var url = new URL(home || '/', 'https://localhost/');
+		url.pathname = url.pathname.replace(/\/?$/, '/');
+		url.hash = '';
+		url.searchParams.set('wc-ajax', action);
+		Object.keys(params).forEach(function (key) {
+			if (params[key] !== undefined && params[key] !== null && params[key] !== '') {
+				url.searchParams.set(key, params[key]);
 			}
-		}
-		return url;
+		});
+		return home && home.indexOf('://') !== -1 ? url.href : url.pathname + url.search;
 	}
 
 	/**
-	 * @param {Function} fetchImpl
-	 * @param {string} url
-	 * @param {Object} queue
-	 * @return {void}
+	 * Retrieve a payload with the visitor's own cookies. Mutations require a
+	 * same-origin POST. Never copy order keys into query strings or referrers.
 	 */
-	function requestEvent(fetchImpl, url, queue) {
+	function requestJson(fetchImpl, url, done, body, failed) {
 		if (typeof fetchImpl !== 'function') {
 			return;
 		}
-		fetchImpl(url).then(function (response) {
+		var options = {
+			mode: 'same-origin',
+			credentials: 'same-origin',
+			cache: 'no-store',
+			referrerPolicy: 'origin',
+			redirect: 'error'
+		};
+		if (typeof body === 'string') {
+			options.method = 'POST';
+			options.body = body;
+			options.headers = {
+				'Content-Type': 'application/x-www-form-urlencoded',
+				'X-Hardal-Request': '1'
+			};
+		}
+		var request;
+		try {
+			request = fetchImpl(url, options);
+		} catch (err) {
+			return Promise.resolve();
+		}
+		return request.then(function (response) {
 			return response && response.json ? response.json() : response;
-		}).then(function (body) {
-			var data = body && body.data ? body.data : body;
-			if (data && data.event && data.payload) {
-				queue.enqueue(data.event, data.payload);
+		}).then(function (result) {
+			if (result && result.success !== false) {
+				return done(result.data || result);
+			}
+			if (failed && result && result.data) {
+				return failed(result.data);
 			}
 		}).catch(function () {
-			return null;
+			// Analytics must not interrupt shopping if a request fails.
 		});
 	}
 
-	/**
-	 * @param {Document} doc
-	 * @param {Window} win
-	 * @param {Object} queue
-	 * @param {Object} options
-	 * @return {void}
-	 */
-	function collectPage(doc, win, queue, options) {
-		var settings = options || {};
-		var fetchImpl = settings.fetch || (win && win.fetch ? win.fetch.bind(win) : null);
-		var home = settings.homeUrl || homeUrl(doc);
-		var body = doc.body;
-		var className = body && body.className ? body.className : '';
+	function requestEvent(fetchImpl, url, queue, body, override) {
+		return requestJson(fetchImpl, url, function (data) {
+			if (data.event && data.payload) {
+				queue.enqueue(override || data.event, data.payload);
+			}
+		}, body);
+	}
 
-		if (className.indexOf('single-product') !== -1) {
-			var productMatch = className.match(/(?:^|\s)postid-(\d+)(?:\s|$)/);
-			if (productMatch) {
-				requestEvent(fetchImpl, wcAjaxUrl(home, 'hardal_analytics_view_item', { product_id: productMatch[1] }), queue);
+	function hasClass(classes, name) {
+		return new RegExp('(?:^|\\s)' + name + '(?:\\s|$)').test(classes);
+	}
+
+	function productForm(doc, selector, parentId) {
+		var forms = doc.querySelectorAll ? doc.querySelectorAll(selector) : [];
+		for (var i = 0; i < forms.length; i++) {
+			var id = attr(forms[i], 'data-product_id');
+			var field = !id && forms[i].querySelector('input[name="product_id"]');
+			if ((id || (field && field.value)) === parentId) {
+				return forms[i];
+			}
+		}
+	}
+
+	function collectProduct(doc, win, queue, settings, parentId, selection) {
+		var fetchImpl = settings.fetch;
+		var home = settings.homeUrl;
+		// Redirect-to-cart also gives the interactive block the classic form class.
+		var block = productForm(doc, '.wc-block-add-to-cart-with-options', parentId);
+		var form = block || productForm(doc, 'form.variations_form', parentId);
+		var selected = form && form.querySelector('input[name="variation_id"]');
+		var current = selected && selected.value;
+		var viewed;
+		var selecting = !!(selection && fetchImpl);
+		var classic = form && !block && win.jQuery && win.jQuery.fn;
+		var resolving = !!((classic || (block && selected)) && win.setTimeout);
+
+		function viewProduct() {
+			var id = /^[1-9][0-9]*$/.test(current) ? String(current) : parentId;
+			var url = wcAjaxUrl(home, 'hardal_analytics_view_item', { product_id: id });
+			if (selecting || (resolving && id === parentId) || viewed === url) {
+				return;
+			}
+			viewed = url;
+			requestJson(fetchImpl, url, function (data) {
+				if (viewed === url && data.payload) {
+					queue.enqueue('view_item', data.payload);
+				}
+			});
+		}
+
+		function readBlock() {
+			var field = form.querySelector('input[name="variation_id"]');
+			current = field && field.value;
+			if (current && current !== '0') {
+				viewProduct();
 			}
 		}
 
-		if (className.indexOf('woocommerce-cart') !== -1) {
-			requestEvent(fetchImpl, wcAjaxUrl(home, 'hardal_analytics_view_cart', {}), queue);
-		}
-
-		if (className.indexOf('woocommerce-checkout') !== -1 && className.indexOf('woocommerce-order-received') === -1) {
-			requestEvent(fetchImpl, wcAjaxUrl(home, 'hardal_analytics_begin_checkout', {}), queue);
-			bindCheckoutChoices(doc, fetchImpl, home, queue);
-		}
-
-		if (isProductList(className, doc)) {
-			var list = listContext(doc, className, win.location || {});
-			var ids = productIds(doc);
-			if (ids.length) {
-				requestEvent(fetchImpl, wcAjaxUrl(home, 'hardal_analytics_item_list', {
-					product_ids: ids.join(','),
-					item_list_id: list.id,
-					item_list_name: list.name
-				}), queue);
+		if (block) {
+			if (win.MutationObserver) {
+				new win.MutationObserver(readBlock).observe(block, {
+					childList: true, subtree: true, attributes: true, attributeFilter: ['value', 'checked']
+				});
 			}
-			bindSelectItem(doc, fetchImpl, home, queue, list);
+			block.addEventListener('change', function () {
+				// Allow the Interactivity API to update the bound hidden input.
+				win.setTimeout(readBlock, 0);
+			});
+		} else if (classic) {
+			win.jQuery(form).on('found_variation', function (event, variation) {
+				current = variation.variation_id;
+				viewProduct();
+			});
+			win.jQuery(form).on('wc_variation_form', function () {
+				current = selected && selected.value;
+				if (current && current !== '0') {
+					viewProduct();
+				}
+			});
 		}
+		// Both classic AJAX and the options block can resolve after mount.
+		if (resolving && (!current || current === '0')) {
+			win.setTimeout(function () {
+				resolving = false;
+				if (!viewed) {
+					current = selected && selected.value;
+					viewProduct();
+				}
+			}, 1500);
+		} else if (!classic || (current && current !== '0')) {
+			viewProduct();
+		}
+		if (selecting) {
+			requestEvent(fetchImpl, wcAjaxUrl(home, 'hardal_analytics_select_item', selection), queue).then(function () {
+				selecting = false;
+				viewProduct();
+			});
+		}
+	}
 
-		var searchTerm = searchTermFromLocation(win.location || {});
-		if (searchTerm && className.indexOf('search') !== -1) {
+	function collectPage(doc, win, queue, settings) {
+		var fetchImpl = settings.fetch;
+		var home = settings.homeUrl;
+		var className = doc.body && doc.body.className || '';
+		if (hasClass(className, 'woocommerce-cart')) {
+			requestEvent(fetchImpl, wcAjaxUrl(home, 'hardal_analytics_view_cart', {}), queue, '');
+		}
+		var order = orderFromLocation(win.location, settings.orderReceived);
+		if (hasClass(className, 'woocommerce-checkout') && !order && !hasClass(className, 'woocommerce-order-received') && !hasClass(className, 'woocommerce-order-pay')) {
+			bindCheckoutChoices(doc, win, settings, queue);
+		}
+		bindProductLists(doc, win, settings, queue);
+		var searchTerm = searchTermFromLocation(win.location || {}, attr(doc.currentScript, 'data-hardal-search-base')).trim();
+		if (searchTerm && hasClass(className, 'search')) {
 			queue.enqueue('search', { search_term: searchTerm });
 		}
-
-		var order = orderFromLocation(win.location || {}, settings.orderReceived);
-		if (order) {
-			requestEvent(fetchImpl, wcAjaxUrl(home, 'hardal_analytics_purchase', { order_id: order.id, key: order.key }), queue);
-		}
-
-		bindProductForm(doc, win, queue);
+		bindExtras(doc, win, settings, queue);
+		return order;
 	}
 
-	function bindProductForm(doc, win, queue) {
-		if (!doc.querySelector) {
-			return;
+	function bindProductLists(doc, win, settings, queue) {
+		var previous = [];
+		var items = {};
+
+		function scan() {
+			var classes = doc.body && doc.body.className || '';
+			var fallback = listContext(doc, classes);
+			var groups = [];
+			productCards(doc).forEach(function (card) {
+				var collection = card.node.closest && card.node.closest('.wp-block-woocommerce-product-collection, .related.products, .up-sells, .upsells, .cross-sells');
+				var group = groups[groups.length - 1];
+				if (!group || group.root !== collection) {
+					group = { root: collection, ids: [], list: collectionContext(collection) || fallback };
+					groups.push(group);
+				}
+				card.node.hardalList = group.list;
+				group.ids.push(card.id);
+			});
+			groups.forEach(function (group) {
+				group.signature = JSON.stringify([group.list, group.ids]);
+				var unchanged = previous.some(function (old) {
+					return old.root === group.root && old.signature === group.signature;
+				});
+				if (settings.fetch && !unchanged) {
+					for (var offset = 0; offset < group.ids.length; offset += 100) {
+						collectList(group.list, group.ids.slice(offset, offset + 100));
+					}
+				}
+			});
+			previous = groups;
 		}
-		var form = doc.querySelector('form.cart');
-		if (!form || typeof form.addEventListener !== 'function') {
-			return;
-		}
-		form.addEventListener('submit', function () {
-			var button = form.querySelector && form.querySelector('.single_add_to_cart_button');
-			if (button && button.className && button.className.indexOf('ajax_add_to_cart') !== -1) {
-				return;
-			}
-			// Correlate the navigation with WooCommerce's successful add hook.
-			var token = Date.now().toString(36) + Math.random().toString(36).slice(2);
-			try {
-				win.sessionStorage.setItem(STORAGE_KEY, token);
-			} catch (err) {
-				return;
-			}
-			var field = form.querySelector('[name="hardal_form_add"]');
-			if (!field) {
-				field = doc.createElement('input');
-				field.type = 'hidden';
-				field.name = 'hardal_form_add';
-				form.appendChild(field);
-			}
-			field.value = token;
-			queue.flush();
-		});
-	}
+		scan();
+		doc.addEventListener('wc-blocks_product_list_rendered', scan, true);
+		bindSelectItem(doc, win, settings, queue, items);
 
-	function takeFormToken(win) {
-		try {
-			var token = win.sessionStorage && win.sessionStorage.getItem(STORAGE_KEY);
-			if (token) {
-				win.sessionStorage.removeItem(STORAGE_KEY);
-				// Ignore the legacy queue of unconfirmed product details.
-				return /^[a-z0-9]{1,32}$/.test(token) ? token : '';
-			}
-		} catch (err) {
-			// Storage may be disabled.
-		}
-		return '';
-	}
-
-	/**
-	 * @param {Window} win
-	 * @param {Document} doc
-	 * @param {Object=} options
-	 * @return {Object}
-	 */
-	function mount(win, doc, options) {
-		var queue = createQueue(win, options);
-		var settings = options || {};
-
-		var commerceEnabled = attr(doc.currentScript, 'data-hardal-commerce') !== 'off';
-
-		settings.orderReceived = settings.orderReceived || attr(doc.currentScript, 'data-hardal-order-received');
-		settings.homeUrl = settings.homeUrl || attr(doc.currentScript, 'data-hardal-home') || homeUrl(doc);
-		var fetchImpl = settings.fetch || (win.fetch && win.fetch.bind(win));
-		var cart = null;
-		var snapshots = Promise.resolve();
-		var pending = null;
-
-		function compareCart(data, changes) {
-			if (!data || !data.cart) {
-				return;
-			}
-			var before = cart;
-			cart = data.cart;
-			if (!before) {
-				return;
-			}
-			Object.keys(cart).forEach(function (key) {
-				var line = cart[key];
-				var delta = line.quantity - (before[key] ? before[key].quantity : 0);
-				if (delta <= 0) {
+		function collectList(list, ids) {
+			var url = wcAjaxUrl(settings.homeUrl, 'hardal_analytics_item_list', {
+				product_ids: ids.join(','), item_list_id: list.id, item_list_name: list.name
+			});
+			requestJson(settings.fetch, url, function (data) {
+				if (!data.payload || !data.payload.items) {
 					return;
 				}
-				if (settings.removed) {
-					delete settings.removed[key];
+				// A filtered list can skip private products. Only pair complete batches.
+				if (data.payload.items.length === ids.length) {
+					ids.forEach(function (id, i) { items[id] = data.payload.items[i]; });
 				}
-				if (changes.add && !changes.classic) {
-					requestEvent(fetchImpl, wcAjaxUrl(settings.homeUrl, 'hardal_analytics_add_to_cart', {
-						product_id: line.product_id,
-						variation_id: line.variation_id || undefined,
-						quantity: delta
-					}), queue);
-				}
+				queue.enqueue('view_item_list', data.payload);
 			});
-			if (changes.remove) {
-				Object.keys(before).forEach(function (key) {
-					if (!cart[key]) {
-						onRemoveFromCart(win, doc, queue, key, settings);
-					}
-				});
-			}
 		}
+	}
 
-		// The jQuery bridge dispatches synchronously in either listener order.
-		// Group those notifications, then read snapshots in request order.
-		function refreshCart(change) {
-			if (!pending) {
-				pending = {};
-				Promise.resolve().then(function () {
-					var changes = pending;
-					pending = null;
-					snapshots = snapshots.then(function () {
-						var url = wcAjaxUrl(settings.homeUrl, 'hardal_analytics_session', { cart_only: 1 });
-						return requestJson(fetchImpl, url, function (data) {
-							compareCart(data, changes);
-						});
-					});
-				});
+	// Some Blocks updates only change the cart store. Fetch the confirmed
+	// WooCommerce changes, never infer prices from markup or a click.
+	function watchCart(win, doc, refresh) {
+		function subscribe() {
+			var data = win.wp && win.wp.data;
+			if (!data || !data.subscribe || !data.select) {
+				return;
 			}
-			pending[change] = true;
-		}
-
-		function jqueryAdded(event, fragments, cartHash, button) {
-			var payload = payloadFromButton(button);
-			if (payload) {
-				queue.enqueue('add_to_cart', payload);
-				refreshCart('classic');
+			var previous;
+			function check() {
+				var store = data.select('wc/store/cart');
+				var cart = store && store.getCartData && store.getCartData();
+				if (!cart || !cart.items) {
+					return;
+				}
+				var snapshot = JSON.stringify(cart.items.map(function (line) {
+					return [line.key, line.quantity];
+				}));
+				if (previous && previous !== snapshot) {
+					refresh();
+				}
+				previous = snapshot;
 			}
+			check();
+			data.subscribe(check);
 		}
-
-		if (commerceEnabled && win.jQuery && win.jQuery.fn) {
-			win.jQuery(doc.body).on('added_to_cart', jqueryAdded);
-			win.jQuery(doc.body).on('removed_from_cart', function (event, fragments, cartHash, button) {
-				var key = attr(button && button.jquery ? button[0] : button, 'data-cart_item_key');
-				if (key) {
-					onRemoveFromCart(win, doc, queue, key, settings);
-				}
-			});
+		if (doc.readyState === 'loading') {
+			doc.addEventListener('DOMContentLoaded', subscribe);
+		} else {
+			subscribe();
 		}
-		if (commerceEnabled && doc.addEventListener) {
-			doc.addEventListener('click', function (event) {
-				var node = event.target;
-				while (node && node !== doc) {
-					if (node.tagName === 'A' && node.className && node.className.indexOf('remove') !== -1) {
-						var href = node.getAttribute('href') || '';
-						var query = href.split('#')[0];
-						var start = query.indexOf('?');
-						var params = new URLSearchParams(start < 0 ? '' : query.slice(start + 1));
-						var key = params.get('remove_item') || attr(node, 'data-cart_item_key');
-						if (key) {
-							onRemoveFromCart(win, doc, queue, key, settings);
-						}
-						break;
-					}
-					node = node.parentNode;
-				}
-			});
-			doc.addEventListener('wc-blocks_added_to_cart', function () {
-				refreshCart('add');
-			});
-			doc.addEventListener('wc-blocks_removed_from_cart', function () {
-				refreshCart('remove');
-			});
-		}
-		if (doc.addEventListener) {
-			doc.addEventListener('hardal_analytics_consent', function () {
-				maybeIdentify(win, settings);
-			});
-			doc.addEventListener('wp_listen_for_consent_change', function () {
-				maybeIdentify(win, settings);
-			});
-			doc.addEventListener('load', function (event) {
-				var target = event && event.target;
-				var src = target && target.getAttribute && target.getAttribute('src');
-				if (src && src.indexOf('/tracker.js') !== -1) {
-					queue.flush();
-					maybeIdentify(win, settings);
-				}
-			}, true);
-		}
-
-		if (!settings.skipCollect) {
-			if (commerceEnabled) {
-				collectPage(doc, win, queue, settings);
-			}
-			snapshots = loadSession(win, doc, queue, settings, commerceEnabled, function (initial) {
-				cart = initial;
-			});
-		}
-
-		return {
-			queue: queue,
-			onAddedToCart: function (button, quantity) {
-				if (commerceEnabled) {
-					onAddedToCart(queue, button, quantity);
-				}
-			},
-			maybeIdentify: function () {
-				maybeIdentify(win, settings);
-			}
-		};
 	}
 
 	function consentGranted(win) {
-		var status = null;
-		if (win.hrd && typeof win.hrd.consentStatus === 'function') {
-			try {
-				status = win.hrd.consentStatus();
-			} catch (err) {
-				status = null;
+		try {
+			if (win.hardalAnalyticsConsent) {
+				return win.hardalAnalyticsConsent.granted();
 			}
-			if (status && status.data && status.data.consent === 'denied') {
+			if (!win.hrd || !win.hrd.consentStatus || win.hrd.consentStatus().data.consent !== 'granted') {
 				return false;
 			}
-			if (status && status.data && status.data.consent === 'granted') {
-				return true;
+			if (win.waitfor_consent_hook && typeof win.wp_consent_type === 'undefined') {
+				return false;
 			}
-		}
-		if (typeof win.wp_has_consent === 'function') {
-			return !!win.wp_has_consent('statistics');
-		}
-		return false;
-	}
-
-	function maybeIdentify(win, options) {
-		var settings = options || {};
-		var state = settings.state || (settings.state = { identity: null, identified: false, granted: false });
-		var granted = consentGranted(win);
-		if (!granted) {
-			state.identified = false;
-			state.granted = false;
-			return;
-		}
-		if (!state.identity || !win.hrd || typeof win.hrd.identify !== 'function') {
-			return;
-		}
-		if (state.identified && state.granted) {
-			return;
-		}
-		try {
-			win.hrd.identify(state.identity.userId, state.identity.traits || {});
-			state.identified = true;
-			state.granted = true;
+			if (typeof win.wp_has_consent === 'function') {
+				var type = typeof win.wp_consent_type === 'undefined' ? win.wp_fallback_consent_type : win.wp_consent_type;
+				var prefix = win.consent_api && win.consent_api.cookie_prefix || 'wp_consent';
+				return (type === 'optin' || type === 'optout') && win.document.cookie.split(';').some(function (cookie) {
+					return cookie.trim() === prefix + '_statistics=allow';
+				});
+			}
+			return true;
 		} catch (err) {
-			state.identified = false;
-		}
-	}
-
-	function loadSession(win, doc, queue, options, commerceEnabled, setCart) {
-		var settings = options || {};
-		var fetchImpl = settings.fetch || (win && win.fetch ? win.fetch.bind(win) : null);
-		var home = settings.homeUrl || homeUrl(doc);
-		var admin = attr(doc.currentScript, 'data-hardal-admin-ajax');
-		var url = admin ? admin + '?action=hardal_analytics_session' : wcAjaxUrl(home, 'hardal_analytics_session', {
-			hardal_form_add: commerceEnabled ? takeFormToken(win) : ''
-		});
-		return requestJson(fetchImpl, url, function (data) {
-			if (!data) {
-				return;
-			}
-			if (commerceEnabled && data.cart) {
-				setCart(data.cart);
-			}
-			if (commerceEnabled && data.events && data.events.length) {
-				for (var i = 0; i < data.events.length; i++) {
-					queue.enqueue(data.events[i].event, data.events[i].payload);
-				}
-			}
-			if (data.identify && data.identify.userId) {
-				var state = settings.state || (settings.state = { identity: null, identified: false, granted: false });
-				state.identity = data.identify;
-				maybeIdentify(win, settings);
-			}
-		});
-	}
-
-	function requestJson(fetchImpl, url, done) {
-		if (typeof fetchImpl !== 'function') {
-			return Promise.resolve();
-		}
-		return fetchImpl(url).then(function (response) {
-			return response && response.json ? response.json() : response;
-		}).then(function (body) {
-			done(body && body.data ? body.data : body);
-		}).catch(function () {
-			return null;
-		});
-	}
-
-	function onRemoveFromCart(win, doc, queue, key, options) {
-		var settings = options || {};
-		var seen = settings.removed || (settings.removed = {});
-		if (!key || seen[key]) {
-			return;
-		}
-		seen[key] = true;
-		var fetchImpl = settings.fetch || (win && win.fetch ? win.fetch.bind(win) : null);
-		var home = settings.homeUrl || homeUrl(doc);
-		requestEvent(fetchImpl, wcAjaxUrl(home, 'hardal_analytics_remove_from_cart', { cart_item_key: key }), queue);
-	}
-
-	function isProductList(className, doc) {
-		if (className.indexOf('single-product') !== -1) {
 			return false;
 		}
-		return className.indexOf('post-type-archive-product') !== -1 ||
-			className.indexOf('tax-product_cat') !== -1 ||
-			className.indexOf('tax-product_tag') !== -1 ||
-			(className.indexOf('search') !== -1 && doc.querySelector && doc.querySelector('.products .product'));
 	}
 
-	function listContext(doc, className, location) {
+	function mount(win, doc, options) {
+		if (win.hardalAnalyticsWoo) {
+			return win.hardalAnalyticsWoo;
+		}
+		var settings = options || {};
+		var queue = createQueue(win, settings);
+		var script = doc.currentScript;
+		var commerce = attr(script, 'data-hardal-commerce') !== 'off';
+		var identify = attr(script, 'data-hardal-identify') !== 'off';
+		var admin = attr(script, 'data-hardal-admin-ajax');
+		settings.fetch = settings.fetch || (win.fetch && win.fetch.bind(win));
+		settings.homeUrl = settings.homeUrl || attr(script, 'data-hardal-home') || homeUrl(doc);
+		settings.orderReceived = attr(script, 'data-hardal-order-received');
+		var order = commerce && collectPage(doc, win, queue, settings);
+		var nonce;
+		var granted = false;
+		var identified = false;
+		var scheduled = false;
+		var requests = Promise.resolve();
+		var pendingProduct;
+		var timers = settings.setInterval ? settings : win;
+		var consentTimer;
+
+		function endpoint(action) {
+			var name = 'hardal_analytics_' + action;
+			if (!admin) {
+				return wcAjaxUrl(settings.homeUrl, name, {});
+			}
+			var url = new URL(admin, win.location && win.location.href);
+			url.searchParams.set('action', name);
+			return url.href;
+		}
+
+		function loadSession(retried) {
+			var ask = granted && !identified && consentGranted(win);
+			if (!commerce && !ask) {
+				return;
+			}
+			return requestJson(settings.fetch, endpoint('session'), function (data) {
+				if (ask && data.identify && consentGranted(win) && typeof win.hrd.identify === 'function') {
+					var traits = data.identify.traits;
+					try {
+						var result = win.hrd.identify(data.identify.userId, !traits || Array.isArray(traits) ? {} : traits);
+						identified = true;
+						var bridge = win.hardalAnalyticsConsent;
+						if (bridge && result && result.then) {
+							result.then(bridge.flush, bridge.flush);
+						}
+					} catch (err) {
+						// The tracker can still measure the session anonymously.
+					}
+				}
+				if (commerce) {
+					(data.events || []).forEach(function (entry) {
+						queue.enqueue(entry.event, entry.payload);
+					});
+				}
+			}, nonce + (ask ? '&identify=1' : ''), function (error) {
+				if (!retried && error.code === 'invalid_nonce' && error.nonce) {
+					nonce = 'nonce=' + encodeURIComponent(error.nonce);
+					return loadSession(true);
+				}
+			});
+		}
+
+		// Classic and Blocks can announce the same change in the same turn.
+		function refresh() {
+			if (!nonce || scheduled) {
+				return;
+			}
+			scheduled = true;
+			requests = requests.then(function () {
+				scheduled = false;
+				return loadSession();
+			});
+		}
+
+		function checkConsent() {
+			var consent = consentGranted(win);
+			if (pendingProduct && consent) {
+				var selection = takeSelection(win, settings.homeUrl, pendingProduct);
+				pendingProduct = null;
+				if (!identify && consentTimer !== undefined) {
+					timers.clearInterval(consentTimer);
+				}
+				if (selection) {
+					requestEvent(settings.fetch, wcAjaxUrl(settings.homeUrl, 'hardal_analytics_select_item', selection), queue);
+				}
+			}
+			var allowed = !!(identify && win.hrd && typeof win.hrd.identify === 'function' && consent);
+			if (allowed !== granted) {
+				granted = allowed;
+				identified = false;
+				if (allowed && !commerce && !nonce) {
+					requestNonce();
+				} else if (allowed) {
+					refresh();
+				}
+			}
+			return consent;
+		}
+
+		function start() {
+			if (!settings.fetch) {
+				return;
+			}
+			var consent = checkConsent();
+			if (commerce) {
+				// Read replay state only once the async tracker has its initial consent.
+				var className = doc.body && doc.body.className || '';
+				var product = hasClass(className, 'single-product') && className.match(/(?:^|\s)postid-(\d+)(?:\s|$)/);
+				var selection = consent && takeSelection(win, settings.homeUrl, product && product[1]);
+				if (product) {
+					pendingProduct = !consent && product[1];
+					collectProduct(doc, win, queue, settings, product[1], selection);
+				}
+				requestNonce();
+			}
+			// Native banners can call hrd.consent without a WordPress event.
+			if ((identify || pendingProduct) && timers.setInterval) {
+				consentTimer = timers.setInterval(checkConsent, 1000);
+			}
+		}
+
+		function requestNonce() {
+			requestJson(settings.fetch, endpoint('nonce'), function (data) {
+				if (!data.nonce) {
+					return;
+				}
+				nonce = 'nonce=' + encodeURIComponent(data.nonce);
+				refresh();
+				if (order) {
+					requests.then(function () {
+						var url = wcAjaxUrl(settings.homeUrl, 'hardal_analytics_purchase', { order_id: order.id });
+						requestEvent(settings.fetch, url, queue, nonce + '&key=' + encodeURIComponent(order.key));
+					});
+				}
+			}, '');
+		}
+
+		bindLeads(doc, win, queue);
+		if (commerce) {
+			if (win.jQuery && win.jQuery.fn) {
+				['added_to_cart', 'removed_from_cart', 'updated_wc_div'].forEach(function (name) {
+					win.jQuery(doc.body).on(name, refresh);
+				});
+			}
+			doc.addEventListener('wc-blocks_added_to_cart', refresh);
+			doc.addEventListener('wc-blocks_removed_from_cart', refresh);
+			doc.addEventListener('click', queue.flush);
+			watchCart(win, doc, refresh);
+			if (win.addEventListener) {
+				win.addEventListener('wc-blocks_store_sync_required', function (event) {
+					if (event.detail && event.detail.type === 'from_iAPI') {
+						refresh();
+					}
+				});
+				win.addEventListener('pageshow', function (event) {
+					if (event.persisted) {
+						takeSelection(win, settings.homeUrl, null);
+						refresh();
+					}
+				});
+			}
+		}
+		doc.addEventListener('hardal_analytics_consent', checkConsent);
+		doc.addEventListener('wp_listen_for_consent_change', checkConsent);
+		doc.addEventListener('load', function (event) {
+			if (attr(event.target, 'src').indexOf('/tracker.js') !== -1) {
+				queue.flush();
+				checkConsent();
+			}
+		}, true);
+		win.hardalAnalyticsWoo = { queue: queue };
+		queue.whenReady(start);
+		return win.hardalAnalyticsWoo;
+	}
+
+	function collectionContext(root) {
+		if (!root) {
+			return null;
+		}
+		var heading = root.querySelector && root.querySelector('.wp-block-heading, :scope > h2, :scope > h3');
+		var title = heading && heading.textContent ? heading.textContent.trim() : '';
+		var id = '';
+		try {
+			var context = JSON.parse(attr(root, 'data-wp-context') || '{}');
+			if (typeof context.collection === 'string') {
+				id = context.collection.replace(/^woocommerce\/product-collection\//, '');
+			}
+		} catch (err) {
+			// A heading can still identify the collection.
+		}
+		if (!id) {
+			var match = (root.className || '').match(/(?:^|\s)(related|up-?sells|cross-sells)(?:\s|$)/);
+			id = match && match[1].replace('up-sells', 'upsells');
+		}
+		var names = { related: 'Related Products', upsells: 'Upsells', 'cross-sells': 'Cross-sells' };
+		var name = Object.prototype.hasOwnProperty.call(names, id) ? names[id] : id;
+		return id || title ? { id: id || title, name: title || name } : null;
+	}
+
+	function listContext(doc, className) {
 		var title = '';
 		if (doc.querySelector) {
 			var heading = doc.querySelector('.woocommerce-products-header__title, .page-title');
@@ -654,7 +662,10 @@
 		if (className.indexOf('search') !== -1) {
 			return { id: 'search_results', name: title || 'Search Results' };
 		}
-		return { id: 'shop', name: title || 'Shop' };
+		if (hasClass(className, 'post-type-archive-product')) {
+			return { id: 'shop', name: title || 'Shop' };
+		}
+		return { id: 'products', name: title || 'Products' };
 	}
 
 	function termSlug(className, taxonomy) {
@@ -662,117 +673,405 @@
 		return match ? match[1] : taxonomy;
 	}
 
-	function productIds(doc) {
-		var ids = [];
+	function productCards(doc) {
+		var cards = [];
 		if (!doc.querySelectorAll) {
-			return ids;
+			return cards;
 		}
-		var nodes = doc.querySelectorAll('.products .product, ul.products li.product');
+		var nodes = doc.querySelectorAll('.products .product, .wc-block-product-template .product');
 		for (var i = 0; i < nodes.length; i++) {
 			var match = (nodes[i].className || '').match(/(?:^|\s)post-(\d+)(?:\s|$)/);
 			if (match) {
-				ids.push(match[1]);
+				cards.push({ node: nodes[i], id: match[1] });
 			}
 		}
-		return ids;
+		return cards;
 	}
 
-	function bindSelectItem(doc, fetchImpl, home, queue, list) {
-		if (!doc.addEventListener) {
-			return;
+	function takeSelection(win, home, id) {
+		if (!consentGranted(win)) {
+			return null;
+		}
+		try {
+			var key = SELECTION_KEY + home;
+			var raw = win.sessionStorage.getItem(key);
+			if (!raw) {
+				return null;
+			}
+			win.sessionStorage.removeItem(key);
+			var entry = JSON.parse(raw);
+			var navigation = win.performance && win.performance.getEntriesByType && win.performance.getEntriesByType('navigation')[0];
+			var age = Date.now() - entry.ts;
+			if (!id || (navigation && (navigation.type === 'back_forward' || navigation.type === 'reload')) ||
+				entry.product_id !== id || typeof entry.ts !== 'number' || age < 0 || age >= 300000 ||
+				typeof entry.item_list_id !== 'string' || typeof entry.item_list_name !== 'string') {
+				return null;
+			}
+			return {
+				product_id: id,
+				item_list_id: entry.item_list_id, item_list_name: entry.item_list_name
+			};
+		} catch (err) {
+			return null;
+		}
+	}
+
+	function isProductLink(link, home, win) {
+		var classes = link.className || '';
+		if ((link.target && link.target !== '_self') || hasClass(classes, 'ajax_add_to_cart') || hasClass(classes, 'product_type_external')) {
+			return false;
+		}
+		var href = link.href || attr(link, 'href');
+		if (href) {
+			try {
+				var site = new URL(home, win.location && win.location.href);
+				var target = new URL(href, site);
+				if (target.origin !== site.origin || target.searchParams.has('add-to-cart')) {
+					return false;
+				}
+			} catch (err) {
+				return false;
+			}
+		}
+		return hasClass(classes, 'woocommerce-LoopProduct-link') || hasClass(classes, 'woocommerce-loop-product__link') ||
+			hasClass(classes, 'product_type_variable') || hasClass(classes, 'product_type_grouped') ||
+			hasClass(classes, 'product_type_simple') || hasClass(classes, 'wc-block-components-product-button__button') ||
+			(link.closest && link.closest('.wc-block-components-product-image, .wp-block-post-title'));
+	}
+
+	function bindSelectItem(doc, win, settings, queue, items) {
+		var home = settings.homeUrl;
+		doc.addEventListener('click', function (event) {
+			if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button > 0) {
+				return;
+			}
+			var link = event.target;
+			while (link && link !== doc && link.tagName !== 'A') {
+				link = link.parentNode;
+			}
+			if (!link || link === doc || !isProductLink(link, home, win)) {
+				return;
+			}
+			var card = link.parentNode;
+			while (card && card !== doc) {
+				var classes = card.className || '';
+				var match = classes.match(/(?:^|\s)post-(\d+)(?:\s|$)/);
+				if (match && hasClass(classes, 'product')) {
+					var list = card.hardalList;
+					if (!list) {
+						return;
+					}
+					var id = match[1];
+					var selection = { product_id: id, item_list_id: list.id, item_list_name: list.name };
+					if (consentGranted(win)) {
+						try {
+							selection.ts = Date.now();
+							win.sessionStorage.setItem(SELECTION_KEY + home, JSON.stringify(selection));
+							return;
+						} catch (err) {
+							delete selection.ts;
+						}
+					}
+					// Send before navigation whenever the impression has already loaded.
+					if (items[id]) {
+						queue.enqueue('select_item', { item_list_id: list.id, item_list_name: list.name, items: [items[id]] });
+					} else {
+						requestEvent(settings.fetch, wcAjaxUrl(home, 'hardal_analytics_select_item', selection), queue);
+					}
+					return;
+				}
+				card = card.parentNode;
+			}
+		});
+	}
+
+	// Keep a current checkout snapshot so a submit can hand the event to
+	// the tracker synchronously without racing navigation or an emptied cart.
+	function bindCheckoutChoices(doc, win, settings, queue) {
+		var checkout;
+		var sent = {};
+		var pending = {};
+		var revision = 0;
+		var begun = false;
+		var watchingBlocks = false;
+		var cartSignature;
+		var gateway;
+		var needsPayment;
+		var rates = {};
+
+		function send(field, value, key, id) {
+			key = key || field;
+			id = id || value;
+			if (!value || sent[key] === id || (field === 'payment_type' && needsPayment === false)) {
+				delete pending[key];
+				return;
+			}
+			if (!checkout) {
+				pending[key] = { field: field, value: value, id: id };
+				return;
+			}
+			sent[key] = id;
+			var payload = { items: checkout.items, value: checkout.value, currency: checkout.currency };
+			if (checkout.coupon) {
+				payload.coupon = checkout.coupon;
+			}
+			payload[field] = value;
+			queue.enqueue(field === 'payment_type' ? 'add_payment_info' : 'add_shipping_info', payload);
+		}
+
+		function update() {
+			var current = ++revision;
+			checkout = null;
+			requestJson(settings.fetch, wcAjaxUrl(settings.homeUrl, 'hardal_analytics_begin_checkout', {}), function (data) {
+				if (current !== revision || !data.payload) {
+					return;
+				}
+				if (!begun) {
+					begun = true;
+					queue.enqueue('begin_checkout', data.payload);
+				}
+				checkout = data.payload;
+				Object.keys(pending).forEach(function (key) {
+					var entry = pending[key];
+					send(entry.field, entry.value, key, entry.id);
+				});
+				pending = {};
+			}, '');
+		}
+
+		function choice(target) {
+			var name = target && target.name || '';
+			if (!target || !/^(radio|hidden|select-one)$/.test(target.type) || (target.type === 'radio' && !target.checked)) {
+				return;
+			}
+			var shipping = name.match(/^shipping_method(?:\[(\d+)\])?$/);
+			if (name === 'payment_method' || name === 'radio-control-wc-payment-method-options') {
+				send('payment_type', target.value);
+			} else if (shipping) {
+				send('shipping_tier', choiceLabel(target), 'package:' + (shipping[1] || '0'), target.value);
+			}
+		}
+
+		// Observe confirmed store changes. Never read saved-token controls.
+		function blocks(submitting) {
+			var data = win.wp && win.wp.data;
+			if (!data || !data.select) {
+				return;
+			}
+			var cart = data.select('wc/store/cart');
+			var payment = data.select('wc/store/payment');
+			var state = cart && cart.getCartData && cart.getCartData();
+			if (state) {
+				var signature = JSON.stringify([state.totals, state.coupons, (state.items || []).map(function (item) {
+					return [item.key, item.quantity, item.totals];
+				})]);
+				var changed = cartSignature !== undefined && signature !== cartSignature;
+				var initial = cartSignature === undefined;
+				cartSignature = signature;
+				if (changed) {
+					update();
+				}
+				if (!cart.isShippingRateBeingSelected || !cart.isShippingRateBeingSelected()) {
+					(state.shippingRates || []).forEach(function (pkg) {
+						var key = 'package:' + pkg.package_id;
+						(pkg.shipping_rates || []).forEach(function (rate) {
+							if (rate.selected) {
+								if (submitting || (!initial && rates[key] !== rate.rate_id)) {
+									send('shipping_tier', rate.name || rate.rate_id, key, rate.rate_id);
+								}
+								rates[key] = rate.rate_id;
+							}
+						});
+					});
+				}
+				needsPayment = state.needsPayment;
+				if (needsPayment === false) {
+					delete pending.payment_type;
+					gateway = undefined;
+					return;
+				}
+			}
+			if (payment && payment.getActivePaymentMethod) {
+				var method = payment.getActivePaymentMethod();
+				if (submitting || (gateway !== undefined && gateway !== method)) {
+					send('payment_type', method);
+				}
+				gateway = method;
+			}
+		}
+
+		function watchBlocks() {
+			var data = win.wp && win.wp.data;
+			if (data && data.subscribe && !(doc.querySelector && doc.querySelector('form.checkout.woocommerce-checkout'))) {
+				watchingBlocks = true;
+				blocks(false);
+				data.subscribe(function () { blocks(false); });
+			}
+		}
+
+		function submit() {
+			if (watchingBlocks) {
+				blocks(true);
+			}
+			var inputs = doc.querySelectorAll('input:checked, input[type="hidden"][name^="shipping_method"], select[name^="shipping_method"]');
+			for (var i = 0; i < inputs.length; i++) {
+				choice(inputs[i]);
+			}
+		}
+		doc.addEventListener('change', function (event) {
+			choice(event.target);
+		});
+		doc.addEventListener('submit', function (event) {
+			if (hasClass(event.target.className, 'checkout') || hasClass(event.target.className, 'wc-block-checkout__form')) {
+				submit();
+			}
+		}, true);
+		doc.addEventListener('click', function (event) {
+			if (event.target.closest && event.target.closest('#place_order, .wc-block-components-checkout-place-order-button')) {
+				submit();
+			}
+		}, true);
+		if (win.jQuery && win.jQuery.fn) {
+			win.jQuery(doc.body).on('updated_checkout', update);
+		}
+		doc.addEventListener('wc-blocks_added_to_cart', update);
+		doc.addEventListener('wc-blocks_removed_from_cart', update);
+		if (doc.readyState === 'loading') {
+			doc.addEventListener('DOMContentLoaded', watchBlocks);
+		} else {
+			watchBlocks();
+		}
+		update();
+	}
+
+	function bindLeads(doc, win, queue) {
+		function send(detail, formId) {
+			var id = detail.lead_id || (formId || 'lead') + '-' + Date.now() + '-' + Math.random().toString(36).slice(2);
+			var payload = { lead_id: String(id) };
+			if (typeof detail.lead_source === 'string' && detail.lead_source) {
+				payload.lead_source = detail.lead_source;
+			}
+			if (typeof detail.value === 'number' && isFinite(detail.value)) {
+				payload.value = detail.value;
+			}
+			if (typeof detail.currency === 'string' && detail.currency) {
+				payload.currency = detail.currency;
+			}
+			queue.enqueue('generate_lead', payload);
+		}
+
+		function wpforms(event, response) {
+			// Native success events also reach jQuery through its event wrapper.
+			if (event.originalEvent) {
+				return;
+			}
+			var result = response || event.detail || {};
+			var data = result.data || result;
+			send({ lead_id: data.entry_id, lead_source: 'WPForms' }, event.target && event.target.id);
+		}
+
+		doc.addEventListener('hardal_analytics_lead', function (event) {
+			send(event.detail || {});
+		});
+		doc.addEventListener('wpcf7mailsent', function (event) {
+			var detail = event.detail || {};
+			var response = detail.apiResponse || {};
+			send({ lead_id: response.submission_id || response.posted_data_id, lead_source: 'Contact Form 7' }, detail.contactFormId);
+		});
+		doc.addEventListener('wpformsAjaxSubmitSuccess', wpforms, true);
+		if (win.jQuery && win.jQuery.fn) {
+			win.jQuery(doc).on('wpformsAjaxSubmitSuccess', wpforms);
+			win.jQuery(doc).on('gform_confirmation_loaded', function (event, formId) {
+				send({ lead_source: 'Gravity Forms' }, formId);
+			});
+		}
+	}
+
+	function bindExtras(doc, win, settings, queue) {
+		function promotion(element) {
+			var payload = {};
+			['promotion_id', 'promotion_name', 'creative_name', 'creative_slot'].forEach(function (key) {
+				var value = attr(element, 'data-hardal-' + key.replace('_', '-'));
+				if (value) {
+					payload[key] = value;
+				}
+			});
+			return payload;
+		}
+
+		if (win.IntersectionObserver && doc.querySelectorAll) {
+			var promos = doc.querySelectorAll('[data-hardal-promotion-id]');
+			var observer = new win.IntersectionObserver(function (entries) {
+				entries.forEach(function (entry) {
+					if (entry.isIntersecting) {
+						observer.unobserve(entry.target);
+						queue.enqueue('view_promotion', promotion(entry.target));
+					}
+				});
+			});
+			for (var i = 0; i < promos.length; i++) {
+				observer.observe(promos[i]);
+			}
 		}
 		doc.addEventListener('click', function (event) {
 			var node = event.target;
-			var link = null;
 			while (node && node !== doc) {
-				if (node.tagName === 'A' && node.className && node.className.indexOf('woocommerce-LoopProduct-link') !== -1) {
-					link = node;
+				if (attr(node, 'data-hardal-promotion-id')) {
+					queue.enqueue('select_promotion', promotion(node));
 					break;
 				}
 				node = node.parentNode;
 			}
-			if (!link) {
-				return;
-			}
-			var card = link.parentNode;
-			var idMatch;
-			while (card && card !== doc) {
-				var classes = card.className || '';
-				if (/(?:^|\s)product(?:\s|$)/.test(classes)) {
-					idMatch = classes.match(/(?:^|\s)post-(\d+)(?:\s|$)/);
-					if (idMatch) {
-						break;
-					}
-				}
-				card = card.parentNode;
-			}
-			if (!idMatch) {
-				return;
-			}
-			var ids = productIds(doc);
-			var index = 0;
-			for (var i = 0; i < ids.length; i++) {
-				if (ids[i] === idMatch[1]) {
-					index = i;
-				}
-			}
-			requestEvent(fetchImpl, wcAjaxUrl(home, 'hardal_analytics_select_item', {
-				product_id: idMatch[1],
-				index: String(index),
-				item_list_id: list.id,
-				item_list_name: list.name
-			}), queue);
 		});
-	}
-
-	function bindCheckoutChoices(doc, fetchImpl, home, queue) {
-		if (!doc.addEventListener) {
-			return;
-		}
-		var sent = { shipping: '', payment: '' };
-		doc.addEventListener('change', function (event) {
-			var target = event.target;
-			if (!target) {
-				return;
-			}
-			var name = target.name || '';
-			if (name.indexOf('shipping_method') === 0 || (target.closest && target.closest('.wc-block-components-shipping-rates-control'))) {
-				var tier = choiceLabel(target);
-				if (tier && tier !== sent.shipping) {
-					sent.shipping = tier;
-					requestEvent(fetchImpl, wcAjaxUrl(home, 'hardal_analytics_shipping_info', { shipping_tier: tier }), queue);
-				}
-			}
-			if (name === 'payment_method' || name === 'radio-control-wc-payment-method-options' || (target.closest && target.closest('.wc-block-checkout__payment-method'))) {
-				var type = choiceLabel(target);
-				if (type && type !== sent.payment) {
-					sent.payment = type;
-					requestEvent(fetchImpl, wcAjaxUrl(home, 'hardal_analytics_payment_info', { payment_type: type }), queue);
-				}
+		doc.addEventListener('hardal_analytics_added_to_wishlist', function (event) {
+			var id = event.detail && event.detail.product_id;
+			if (/^[1-9][0-9]*$/.test(id)) {
+				requestEvent(settings.fetch, wcAjaxUrl(settings.homeUrl, 'hardal_analytics_view_item', { product_id: id }), queue, undefined, 'add_to_wishlist');
 			}
 		});
 	}
 
 	function choiceLabel(target) {
-		if (target.getAttribute && target.getAttribute('aria-label')) {
-			return target.getAttribute('aria-label');
+		var label = target.labels && target.labels[0];
+		// Hidden single rates have a sibling label but no associated labels.
+		if (!label && target.nextElementSibling && target.nextElementSibling.tagName === 'LABEL') {
+			label = target.nextElementSibling;
 		}
-		if (target.labels && target.labels[0] && target.labels[0].textContent) {
-			return target.labels[0].textContent.replace(/^\s+|\s+$/g, '');
+		if (label && label.textContent) {
+			// WooCommerce appends the price and tax after the title's text node.
+			var first = label.firstChild;
+			var title = first && first.nodeType === 3 ? first.textContent : label.textContent;
+			return title.trim().replace(/\s*:$/, '');
 		}
-		return target.value || '';
+		return attr(target, 'aria-label') || target.value || '';
 	}
 
-	function searchTermFromLocation(location) {
-		return queryValue(location.search || '', 's');
+	function searchTermFromLocation(location, base) {
+		var term = queryValue(location.search || '', 's');
+		if (term || !base) {
+			return term;
+		}
+		var path = (location.pathname || '').split('/' + base + '/');
+		if (path.length === 2) {
+			try {
+				return decodeURIComponent(path[1].replace(/\/(page\/\d+\/?)?$/, '').replace(/\+/g, ' '));
+			} catch (err) {
+				return '';
+			}
+		}
+		return '';
 	}
 
 	function queryValue(search, key) {
 		var parts = String(search).replace(/^\?/, '').split('&');
 		for (var i = 0; i < parts.length; i++) {
 			var pair = parts[i].split('=');
-			if (decodeURIComponent(pair[0] || '') === key) {
-				return decodeURIComponent((pair[1] || '').replace(/\+/g, ' '));
+			try {
+				if (decodeURIComponent(pair.shift()) === key) {
+					return decodeURIComponent(pair.join('=').replace(/\+/g, ' '));
+				}
+			} catch (err) {
+				// Ignore malformed escape sequences in unrelated parameters.
 			}
 		}
 		return '';
@@ -780,12 +1079,9 @@
 
 	return {
 		createQueue: createQueue,
-		payloadFromButton: payloadFromButton,
-		onAddedToCart: onAddedToCart,
 		orderFromLocation: orderFromLocation,
 		wcAjaxUrl: wcAjaxUrl,
 		consentGranted: consentGranted,
-		maybeIdentify: maybeIdentify,
 		mount: mount
 	};
 });

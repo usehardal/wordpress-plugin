@@ -209,6 +209,10 @@ class Hardal_Analytics_Plugin {
 			return '';
 		}
 
+		// Let the head bridge set the saved decision before automatic events.
+		if ( Hardal_Analytics_Consent::is_api_active() ) {
+			$html = str_replace( ' src=', ' data-hardal-src=', $html );
+		}
 		return $html . "\n";
 	}
 

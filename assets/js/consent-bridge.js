@@ -5,8 +5,7 @@
  * window.hrd.consent. Nothing in this file is rendered per visitor, so a
  * full-page cache can store one copy of the script for everyone.
  *
- * Without wp_has_consent, this file makes no hrd.consent() call. PHP only
- * enqueues it when the WP Consent API plugin is active.
+ * If the WP Consent API fails to load, default to anonymous tracking.
  */
 (function (root, factory) {
 	'use strict';
@@ -23,187 +22,221 @@
 })(typeof window !== 'undefined' ? window : undefined, function () {
 	'use strict';
 
-	var DEFAULT_HRD_ATTEMPTS = 200;
-	var DEFAULT_API_ATTEMPTS = 100;
-	var DEFAULT_INTERVAL_MS = 50;
-
-	/**
-	 * Map a WP Consent API statistics value onto a Hardal consent signal.
-	 *
-	 * @param {string} value Category value from the consent API.
-	 * @return {string|null} "granted", "denied", or null when unrecognized.
-	 */
 	function mapConsentValue(value) {
-		if (value === 'allow') {
+		if (value === 'allow' || value === true) {
 			return 'granted';
 		}
-		if (value === 'deny') {
-			return 'denied';
+		return value === 'deny' || value === false ? 'denied' : null;
+	}
+
+	function hasConsentType(win) {
+		var type = typeof win.wp_consent_type === 'undefined' ? win.wp_fallback_consent_type : win.wp_consent_type;
+		return type === 'optin' || type === 'optout';
+	}
+
+	// wp_has_consent includes opt-in and opt-out defaults even before a choice.
+	function savedStatistics(win, doc) {
+		var prefix = win.consent_api && win.consent_api.cookie_prefix || 'wp_consent';
+		var name = prefix + '_statistics=';
+		var cookies = (doc && doc.cookie || '').split(';');
+		for (var i = 0; i < cookies.length; i++) {
+			var cookie = cookies[i].trim();
+			if (cookie.indexOf(name) === 0) {
+				return mapConsentValue(cookie.slice(name.length));
+			}
 		}
 		return null;
 	}
 
-	/**
-	 * @param {Window} win
-	 * @param {Object=} options Optional timers for tests.
-	 * @return {Object}
-	 */
+	// WP and the async tracker can load in either order.
+	function poll(timers, ready, limit, done) {
+		var timer = timers.setInterval(function () {
+			if (ready() || --limit <= 0) {
+				timers.clearInterval(timer);
+				if (done) {
+					done();
+				}
+			}
+		}, 50);
+	}
+
 	function createBridge(win, options) {
 		var settings = options || {};
-		var setIntervalFn = settings.setInterval || function (fn, ms) {
-			return win.setInterval(fn, ms);
-		};
-		var clearIntervalFn = settings.clearInterval || function (id) {
-			win.clearInterval(id);
-		};
-		var maxHrdAttempts = settings.maxHrdAttempts || DEFAULT_HRD_ATTEMPTS;
-		var intervalMs = settings.intervalMs || DEFAULT_INTERVAL_MS;
-		var pending = null;
-		var applied = null;
+		var timers = settings.setInterval ? settings : win;
+		var choice = null;
+		var applied;
+		var explicitGrant;
+		var lastStatistics = null;
 		var waiting = false;
-		var attempts = 0;
-		var timer = null;
+		var tag;
 
-		function hrdReady() {
-			return !!(win.hrd && typeof win.hrd.consent === 'function');
+		// The cached tag has no src. Set the choice before the first page view.
+		function activate() {
+			var doc = settings.document;
+			tag = tag || (doc && doc.querySelector && doc.querySelector('script[data-hardal-src]'));
+			if (!tag) {
+				return;
+			}
+			if (choice) {
+				tag.setAttribute('data-consent', choice);
+			} else {
+				tag.removeAttribute('data-consent');
+			}
+			var src = tag.getAttribute('data-hardal-src');
+			if (src) {
+				tag.removeAttribute('data-hardal-src');
+				tag.setAttribute('src', src);
+			}
 		}
 
-		function stopTimer() {
-			if (timer !== null) {
-				clearIntervalFn(timer);
-				timer = null;
+		function readStatus() {
+			var current = win.hrd.consentStatus && win.hrd.consentStatus().data.consent;
+			// Remember a native withdrawal even if an earlier grant response arrives later.
+			if (current === 'denied' && applied === 'granted') {
+				choice = applied = 'denied';
 			}
-			waiting = false;
+			return current;
 		}
 
 		function flush() {
-			if (!hrdReady()) {
-				return false;
-			}
-			if (pending === null || applied === pending) {
+			// Virgo maps every argument other than "granted" to denial.
+			if (!choice) {
 				return true;
 			}
+			if (!win.hrd || typeof win.hrd.consent !== 'function') {
+				return false;
+			}
 			try {
-				win.hrd.consent(pending);
+				var current = readStatus();
+				var repeat = applied === choice;
+				if (repeat && (choice !== 'denied' || current !== 'granted')) {
+					return true;
+				}
+				// A saved WP choice cannot undo a native banner's refusal.
+				if (choice === 'granted' && !explicitGrant && current === 'denied') {
+					choice = applied = 'denied';
+					return true;
+				}
+				// Virgo also updates consentStatus when a response arrives.
+				var result;
+				if (current !== choice) {
+					result = win.hrd.consent(choice);
+				}
+				applied = choice;
+				if (!repeat && result && result.then) {
+					result.then(flush, flush);
+				}
 			} catch (err) {
 				return false;
 			}
-			applied = pending;
-			if (win.document && typeof win.CustomEvent === 'function' && typeof win.document.dispatchEvent === 'function') {
+			if (win.document && win.CustomEvent) {
 				win.document.dispatchEvent(new win.CustomEvent('hardal_analytics_consent', { detail: { consent: applied } }));
 			}
 			return true;
 		}
 
-		function startTimer() {
-			if (waiting) {
-				return;
+		function decide(next, explicit) {
+			explicitGrant = explicit && next === 'granted';
+			choice = next;
+			applied = null;
+			activate();
+			if (!flush() && !waiting) {
+				waiting = true;
+				poll(timers, flush, settings.maxHrdAttempts || 200, function () { waiting = false; });
 			}
-			waiting = true;
-			attempts = 0;
-			timer = setIntervalFn(function () {
-				attempts += 1;
-				if (flush() || attempts >= maxHrdAttempts) {
-					stopTimer();
-				}
-			}, intervalMs);
-		}
-
-		function setConsent(state) {
-			if (state !== 'granted' && state !== 'denied') {
-				return;
-			}
-			pending = state;
-			if (flush()) {
-				stopTimer();
-				return;
-			}
-			startTimer();
 		}
 
 		function syncFromWp() {
-			if (typeof win.wp_has_consent !== 'function') {
+			if (typeof win.wp_has_consent !== 'function' || (win.waitfor_consent_hook && typeof win.wp_consent_type === 'undefined')) {
 				return false;
 			}
-			setConsent(win.wp_has_consent('statistics') ? 'granted' : 'denied');
-			return true;
+			try {
+				var statistics = savedStatistics(win, win.document || settings.document);
+				if (statistics === 'granted' && !hasConsentType(win)) {
+					statistics = null;
+				}
+				var previous = lastStatistics;
+				lastStatistics = statistics;
+				if (statistics !== previous) {
+					decide(statistics, previous === 'denied');
+				}
+				return true;
+			} catch (err) {
+				// Cookie reads can fail. Do not manufacture a refusal.
+				lastStatistics = null;
+				decide(null);
+				return false;
+			}
 		}
 
 		function onChange(event) {
-			var detail = event && event.detail;
-			if (!detail || typeof detail !== 'object') {
-				return;
-			}
-			if (Object.prototype.hasOwnProperty.call(detail, 'statistics')) {
-				var mapped = mapConsentValue(detail.statistics);
-				if (mapped) {
-					setConsent(mapped);
-				}
+			var detail = event.detail || {};
+			var generic = detail.statistics === undefined && typeof detail.accepted === 'boolean';
+			var next = mapConsentValue(generic ? detail.accepted : detail.statistics);
+			if (next) {
+				decide(next, true);
 			}
 		}
 
-		return {
-			setConsent: setConsent,
-			syncFromWp: syncFromWp,
-			onChange: onChange,
-			flush: flush
-		};
-	}
-
-	function isTrackerScript(node) {
-		if (!node || typeof node.getAttribute !== 'function') {
-			return false;
+		function granted() {
+			try {
+				syncFromWp();
+				return applied === 'granted' && readStatus() === 'granted';
+			} catch (err) {
+				return false;
+			}
 		}
-		var src = node.getAttribute('src') || '';
-		return src.indexOf('/tracker.js') !== -1;
+
+		return { granted: granted, syncFromWp: syncFromWp, onChange: onChange, flush: flush, activate: activate };
 	}
 
-	/**
-	 * Listen for consent and for the async tracker, then forward the signal.
-	 *
-	 * @param {Window} win
-	 * @param {Document} doc
-	 * @param {Object=} options
-	 * @return {Object}
-	 */
 	function mount(win, doc, options) {
+		if (win.hardalAnalyticsConsent) {
+			return win.hardalAnalyticsConsent;
+		}
 		var settings = options || {};
+		var timers = settings.setInterval ? settings : win;
+		settings.document = doc;
 		var bridge = createBridge(win, settings);
-		var setIntervalFn = settings.setInterval || function (fn, ms) {
-			return win.setInterval(fn, ms);
-		};
-		var clearIntervalFn = settings.clearInterval || function (id) {
-			win.clearInterval(id);
-		};
+		win.hardalAnalyticsConsent = bridge;
+		var resolved;
 
-		if (doc && typeof doc.addEventListener === 'function') {
-			doc.addEventListener('wp_listen_for_consent_change', function (event) {
-				bridge.onChange(event);
-			});
-			doc.addEventListener('load', function (event) {
-				if (isTrackerScript(event && event.target)) {
-					bridge.flush();
-				}
-			}, true);
+		function sync() {
+			resolved = bridge.syncFromWp();
+			return resolved;
 		}
 
-		if (!bridge.syncFromWp()) {
-			var attempts = 0;
-			var maxAttempts = settings.maxApiAttempts || DEFAULT_API_ATTEMPTS;
-			var poll = setIntervalFn(function () {
-				attempts += 1;
-				if (bridge.syncFromWp() || attempts >= maxAttempts) {
-					clearIntervalFn(poll);
-				}
-			}, settings.intervalMs || DEFAULT_INTERVAL_MS);
+		doc.addEventListener('wp_listen_for_consent_change', bridge.onChange);
+		doc.addEventListener('wp_consent_type_defined', sync);
+		doc.addEventListener('visibilitychange', function () {
+			if (doc.visibilityState === 'visible') {
+				sync();
+			}
+		});
+		doc.addEventListener('DOMContentLoaded', function () {
+			sync();
+			bridge.activate();
+		});
+		doc.addEventListener('load', function (event) {
+			var node = event.target;
+			if (!resolved && node && node.tagName === 'SCRIPT') {
+				sync();
+			}
+			if (node && node.getAttribute && (node.getAttribute('src') || '').indexOf('/tracker.js') !== -1) {
+				bridge.flush();
+			}
+		}, true);
+		if (win.addEventListener) {
+			win.addEventListener('focus', sync);
+			win.addEventListener('pageshow', sync);
 		}
-
+		sync();
+		bridge.activate();
+		if (!resolved) {
+			poll(timers, sync, settings.maxApiAttempts || 100);
+		}
 		return bridge;
 	}
 
-	return {
-		createBridge: createBridge,
-		mount: mount,
-		mapConsentValue: mapConsentValue
-	};
+	return { createBridge: createBridge, mount: mount, mapConsentValue: mapConsentValue };
 });

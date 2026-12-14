@@ -9,8 +9,12 @@ if ( ! defined( 'ABSPATH' ) ) {
 	define( 'ABSPATH', '/tmp/hardal-wordpress/' );
 }
 
+if ( ! defined( 'MINUTE_IN_SECONDS' ) ) {
+	define( 'MINUTE_IN_SECONDS', 60 );
+}
+
 if ( ! defined( 'HARDAL_ANALYTICS_VERSION' ) ) {
-	define( 'HARDAL_ANALYTICS_VERSION', '1.2.0' );
+	define( 'HARDAL_ANALYTICS_VERSION', '1.3.0' );
 }
 
 if ( ! defined( 'HARDAL_ANALYTICS_FILE' ) ) {
@@ -35,6 +39,8 @@ class Hardal_Test_Exit extends Exception {}
  * @return void
  */
 function hardal_test_reset() {
+	$_REQUEST = array();
+	$_POST = array();
 	$GLOBALS['hardal_test'] = array(
 		'actions'               => array(),
 		'filters'               => array(),
@@ -47,6 +53,7 @@ function hardal_test_reset() {
 		'styles'                => array(),
 		'errors'                => array(),
 		'options'               => array(),
+		'user_meta'             => array(),
 		'deleted_options'       => array(),
 		'deleted_blog_options'  => array(),
 		'pages'                 => array(),
@@ -273,6 +280,19 @@ if ( ! function_exists( 'wp_kses' ) ) {
 	}
 }
 
+function update_user_meta( $id, $key, $value ) {
+	$GLOBALS['hardal_test']['user_meta'][ $id ][ $key ] = $value;
+	return true;
+}
+
+function wp_create_nonce( $action ) {
+	return 'test-' . $action;
+}
+
+function wp_verify_nonce( $nonce, $action ) {
+	return wp_create_nonce( $action ) === $nonce;
+}
+
 if ( ! function_exists( 'sanitize_text_field' ) ) {
 	/**
 	 * @param string $str Raw text.
@@ -280,6 +300,7 @@ if ( ! function_exists( 'sanitize_text_field' ) ) {
 	 */
 	function sanitize_text_field( $str ) {
 		$str = strip_tags( (string) $str );
+		$str = preg_replace( '/%[a-f0-9]{2}/i', '', $str );
 		$str = preg_replace( '/[\r\n\t ]+/', ' ', $str );
 		return trim( (string) $str );
 	}
@@ -347,9 +368,16 @@ if ( ! function_exists( 'do_action' ) ) {
 		$args = func_get_args();
 		array_shift( $args );
 		$GLOBALS['hardal_test']['did_action'][] = $hook;
+		$callbacks = array();
 		foreach ( $GLOBALS['hardal_test']['actions'] as $action ) {
 			if ( $action['hook'] === $hook && is_callable( $action['callback'] ) ) {
-				call_user_func_array( $action['callback'], $args );
+				$callbacks[ $action['priority'] ][] = $action;
+			}
+		}
+		ksort( $callbacks );
+		foreach ( $callbacks as $group ) {
+			foreach ( $group as $action ) {
+				call_user_func_array( $action['callback'], array_slice( $args, 0, $action['args'] ) );
 			}
 		}
 	}
@@ -361,11 +389,11 @@ if ( ! function_exists( 'apply_filters' ) ) {
 	 * @param mixed  $value Value.
 	 * @return mixed
 	 */
-	function apply_filters( $hook, $value ) {
+	function apply_filters( $hook, $value, ...$args ) {
 		$GLOBALS['hardal_test']['applied_filters'][] = $hook;
 		foreach ( $GLOBALS['hardal_test']['filters'] as $filter ) {
 			if ( $filter['hook'] === $hook && is_callable( $filter['callback'] ) ) {
-				$value = call_user_func( $filter['callback'], $value );
+				$value = call_user_func( $filter['callback'], $value, ...array_slice( $args, 0, $filter['args'] - 1 ) );
 			}
 		}
 		if ( isset( $GLOBALS['hardal_test']['filter_overrides'][ $hook ] ) ) {
@@ -426,7 +454,7 @@ if ( ! function_exists( 'current_user_can' ) ) {
 		if ( empty( $GLOBALS['hardal_test']['wp']['user_can'] ) ) {
 			return false;
 		}
-		return 'manage_options' === $cap;
+		return 'manage_options' === $cap || ( 'unfiltered_html' === $cap && ! empty( $GLOBALS['hardal_test']['wp']['unfiltered_html'] ) );
 	}
 }
 
@@ -699,6 +727,7 @@ if ( ! function_exists( 'settings_fields' ) ) {
 	 * @return void
 	 */
 	function settings_fields( $group ) {
+		echo '<input type="hidden" name="_wpnonce" value="' . esc_attr( wp_create_nonce( $group . '-options' ) ) . '" />';
 		echo '<input type="hidden" name="option_page" value="' . esc_attr( $group ) . '" />';
 	}
 }

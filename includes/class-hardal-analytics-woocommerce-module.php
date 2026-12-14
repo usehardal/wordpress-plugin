@@ -10,7 +10,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 /**
- * Sends view_item, add_to_cart, begin_checkout, and purchase through hrd.track.
+ * Sends storefront events through the browser.
  *
  * The storefront script is static. Product, cart, and order payloads are loaded
  * from uncached WooCommerce AJAX endpoints so a full-page cache cannot reuse one
@@ -35,6 +35,41 @@ class Hardal_Analytics_WooCommerce_Module implements Hardal_Analytics_Module {
 	 * @var bool
 	 */
 	private $hooks_registered = false;
+
+	/**
+	 * Product being added through the Store API.
+	 *
+	 * @var int
+	 */
+	private $store_product = 0;
+
+	/**
+	 * Cart increments awaiting recalculated totals.
+	 *
+	 * @var array
+	 */
+	private $increments = array();
+
+	/**
+	 * Grouped additions and classic cart edits awaiting final totals.
+	 *
+	 * @var array
+	 */
+	private $deferred = array();
+
+	/**
+	 * Session indexes issued during this login request.
+	 *
+	 * @var array
+	 */
+	private static $issued_sessions = array();
+
+	/**
+	 * Registrations awaiting a session in this request.
+	 *
+	 * @var array
+	 */
+	private static $registrations = array();
 
 	/**
 	 * Declare High-Performance Order Storage compatibility.
@@ -94,36 +129,29 @@ class Hardal_Analytics_WooCommerce_Module implements Hardal_Analytics_Module {
 		$this->hooks_registered = true;
 
 		add_action( 'wp_enqueue_scripts', array( $this, 'enqueue_script' ), 20 );
-		add_filter( 'woocommerce_loop_add_to_cart_args', array( $this, 'loop_add_to_cart_args' ), 10, 2 );
-
+		add_action( 'internal_woocommerce_cart_item_updated_from_user_request', array( $this, 'capture_quantity_edit' ), 10, 4 );
+		add_action( 'woocommerce_after_calculate_totals', array( $this, 'capture_deferred' ) );
 		add_action( 'woocommerce_remove_cart_item', array( $this, 'capture_removal' ), 10, 2 );
-		add_action( 'woocommerce_add_to_cart', array( $this, 'reset_removal' ) );
-		add_action( 'woocommerce_add_to_cart', array( $this, 'capture_form_add' ), 10, 4 );
-		add_action( 'woocommerce_cart_item_restored', array( $this, 'reset_removal' ) );
+		add_action( 'woocommerce_cart_item_restored', array( $this, 'capture_restoration' ), 30, 2 );
+		add_action( 'woocommerce_add_to_cart', array( $this, 'capture_form_add' ), 100, 4 );
+		add_action( 'woocommerce_store_api_validate_add_to_cart', array( $this, 'store_add_started' ) );
+		add_action( 'woocommerce_after_cart_item_quantity_update', array( $this, 'remember_increment' ), 10, 4 );
+		add_action( 'woocommerce_cart_item_set_quantity', array( $this, 'capture_increment' ), 10, 3 );
+		add_action( 'woocommerce_checkout_order_processed', array( $this, 'remember_checkout_order' ) );
+		add_action( 'woocommerce_store_api_checkout_order_processed', array( $this, 'remember_checkout_order' ) );
 
-		// WooCommerce names these wc-ajax hooks. They are not Hardal hooks.
-		add_action( 'wc_ajax_hardal_analytics_view_item', array( $this, 'ajax_view_item' ) ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound
-		add_action( 'wc_ajax_nopriv_hardal_analytics_view_item', array( $this, 'ajax_view_item' ) ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound
-		add_action( 'wc_ajax_hardal_analytics_add_to_cart', array( $this, 'ajax_add_to_cart' ) ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound
-		add_action( 'wc_ajax_nopriv_hardal_analytics_add_to_cart', array( $this, 'ajax_add_to_cart' ) ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound
-		add_action( 'wc_ajax_hardal_analytics_begin_checkout', array( $this, 'ajax_begin_checkout' ) ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound
-		add_action( 'wc_ajax_nopriv_hardal_analytics_begin_checkout', array( $this, 'ajax_begin_checkout' ) ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound
-		add_action( 'wc_ajax_hardal_analytics_purchase', array( $this, 'ajax_purchase' ) ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound
-		add_action( 'wc_ajax_nopriv_hardal_analytics_purchase', array( $this, 'ajax_purchase' ) ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound
-		add_action( 'wc_ajax_hardal_analytics_view_cart', array( $this, 'ajax_view_cart' ) ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound
-		add_action( 'wc_ajax_nopriv_hardal_analytics_view_cart', array( $this, 'ajax_view_cart' ) ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound
-		add_action( 'wc_ajax_hardal_analytics_remove_from_cart', array( $this, 'ajax_remove_from_cart' ) ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound
-		add_action( 'wc_ajax_nopriv_hardal_analytics_remove_from_cart', array( $this, 'ajax_remove_from_cart' ) ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound
-		add_action( 'wc_ajax_hardal_analytics_shipping_info', array( $this, 'ajax_shipping_info' ) ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound
-		add_action( 'wc_ajax_nopriv_hardal_analytics_shipping_info', array( $this, 'ajax_shipping_info' ) ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound
-		add_action( 'wc_ajax_hardal_analytics_payment_info', array( $this, 'ajax_payment_info' ) ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound
-		add_action( 'wc_ajax_nopriv_hardal_analytics_payment_info', array( $this, 'ajax_payment_info' ) ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound
-		add_action( 'wc_ajax_hardal_analytics_item_list', array( $this, 'ajax_item_list' ) ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound
-		add_action( 'wc_ajax_nopriv_hardal_analytics_item_list', array( $this, 'ajax_item_list' ) ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound
-		add_action( 'wc_ajax_hardal_analytics_select_item', array( $this, 'ajax_select_item' ) ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound
-		add_action( 'wc_ajax_nopriv_hardal_analytics_select_item', array( $this, 'ajax_select_item' ) ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound
-		add_action( 'wc_ajax_hardal_analytics_session', array( $this, 'ajax_session' ) ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound
-		add_action( 'wc_ajax_nopriv_hardal_analytics_session', array( $this, 'ajax_session' ) ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound
+		// WooCommerce dispatches the same wc-ajax hook for customers and guests.
+		add_action( 'wc_ajax_hardal_analytics_view_item', array( $this, 'ajax_view_item' ) );
+		add_action( 'wc_ajax_hardal_analytics_add_to_cart', array( $this, 'ajax_add_to_cart' ) );
+		add_action( 'wc_ajax_hardal_analytics_begin_checkout', array( $this, 'ajax_begin_checkout' ) );
+		add_action( 'wc_ajax_hardal_analytics_purchase', array( $this, 'ajax_purchase' ) );
+		add_action( 'wc_ajax_hardal_analytics_view_cart', array( $this, 'ajax_view_cart' ) );
+		add_action( 'wc_ajax_hardal_analytics_item_list', array( $this, 'ajax_item_list' ) );
+		add_action( 'wc_ajax_hardal_analytics_select_item', array( $this, 'ajax_select_item' ) );
+		add_action( 'wc_ajax_hardal_analytics_session', array( $this, 'ajax_session' ) );
+		add_action( 'wc_ajax_hardal_analytics_nonce', array( $this, 'ajax_nonce' ) );
+		add_action( 'wp_ajax_hardal_analytics_nonce', array( $this, 'ajax_nonce' ) );
+		add_action( 'wp_ajax_nopriv_hardal_analytics_nonce', array( $this, 'ajax_nonce' ) );
 		add_action( 'wp_ajax_hardal_analytics_session', array( $this, 'ajax_session' ) );
 		add_action( 'wp_ajax_nopriv_hardal_analytics_session', array( $this, 'ajax_session' ) );
 	}
@@ -143,19 +171,9 @@ class Hardal_Analytics_WooCommerce_Module implements Hardal_Analytics_Module {
 	 * @return bool
 	 */
 	public static function is_active( $woocommerce_active, array $settings, array $context ) {
-		if ( ! $woocommerce_active ) {
-			return false;
-		}
-		$enabled = array_key_exists( 'woocommerce_enabled', $settings )
-			? Hardal_Analytics_Validator::to_bool( $settings['woocommerce_enabled'] )
-			: true;
-		if ( ! $enabled ) {
-			return false;
-		}
-		if ( null === Hardal_Analytics_Validator::resolve( $settings ) ) {
-			return false;
-		}
-		return Hardal_Analytics_Tracker::should_inject( $context );
+		return $woocommerce_active && self::setting_flag( $settings, 'woocommerce_enabled' )
+			&& null !== Hardal_Analytics_Validator::resolve( $settings )
+			&& Hardal_Analytics_Tracker::should_inject( $context );
 	}
 
 	/**
@@ -174,27 +192,19 @@ class Hardal_Analytics_WooCommerce_Module implements Hardal_Analytics_Module {
 	}
 
 	/**
-	 * Load the storefront script for commerce events or consented identify.
-	 *
-	 * Missing identify_enabled defaults to on so existing installs keep the new behavior.
+	 * Load lead tracking on every public page that receives the tracker.
 	 *
 	 * @since 1.2.0
 	 *
-	 * @param bool                $woocommerce_active WooCommerce is loaded.
+	 * @param bool                $woocommerce_active Retained for backwards compatibility.
 	 * @param array<string,mixed> $settings           Plugin settings.
 	 * @param array<string,mixed> $context            Request context.
 	 * @return bool
 	 */
 	public static function should_enqueue_script( $woocommerce_active, array $settings, array $context ) {
-		if ( null === Hardal_Analytics_Validator::resolve( $settings ) ) {
-			return false;
-		}
-		if ( ! Hardal_Analytics_Tracker::should_inject( $context ) ) {
-			return false;
-		}
-		$commerce = $woocommerce_active && self::setting_flag( $settings, 'woocommerce_enabled' );
-		$identify = self::setting_flag( $settings, 'identify_enabled' );
-		return $commerce || $identify;
+		unset( $woocommerce_active );
+		return null !== Hardal_Analytics_Validator::resolve( $settings )
+			&& Hardal_Analytics_Tracker::should_inject( $context );
 	}
 
 	/**
@@ -214,7 +224,7 @@ class Hardal_Analytics_WooCommerce_Module implements Hardal_Analytics_Module {
 	}
 
 	/**
-	 * Enqueue the storefront event script when the module is active.
+	 * Enqueue the storefront event script with the tracker.
 	 *
 	 * The file is identical for every visitor. Payloads are requested separately.
 	 *
@@ -233,14 +243,17 @@ class Hardal_Analytics_WooCommerce_Module implements Hardal_Analytics_Module {
 			'wp_script_attributes',
 			static function ( $attributes ) use ( $active, $settings ) {
 				if ( isset( $attributes['id'] ) && self::SCRIPT_HANDLE . '-js' === $attributes['id'] ) {
-					$attributes['data-hardal-home'] = home_url( '/' );
-					if ( $active ) {
-						$attributes['data-hardal-order-received'] = get_option( 'woocommerce_checkout_order_received_endpoint', 'order-received' );
+					global $wp_rewrite;
+					$attributes['data-hardal-home']        = home_url( '/' );
+					$attributes['data-hardal-search-base'] = $wp_rewrite->search_base ?? 'search';
+					if ( $active && self::setting_flag( $settings, 'woocommerce_enabled' ) ) {
+						$attributes['data-hardal-order-received'] = WC()->query->get_query_vars()['order-received'] ?? 'order-received';
 					} else {
+						$attributes['data-hardal-commerce']   = 'off';
 						$attributes['data-hardal-admin-ajax'] = admin_url( 'admin-ajax.php' );
 					}
-					if ( ! $active || ! self::setting_flag( $settings, 'woocommerce_enabled' ) ) {
-						$attributes['data-hardal-commerce'] = 'off';
+					if ( ! self::setting_flag( $settings, 'identify_enabled' ) ) {
+						$attributes['data-hardal-identify'] = 'off';
 					}
 				}
 				return $attributes;
@@ -257,56 +270,6 @@ class Hardal_Analytics_WooCommerce_Module implements Hardal_Analytics_Module {
 	}
 
 	/**
-	 * Add catalog data attributes to loop add-to-cart buttons.
-	 *
-	 * The attributes describe the product, not the visitor, so a cached shop
-	 * page stays the same for everyone.
-	 *
-	 * @since 1.1.0
-	 *
-	 * @param array<string,mixed> $args    Button arguments.
-	 * @param object              $product Product.
-	 * @return array<string,mixed>
-	 */
-	public function loop_add_to_cart_args( $args, $product ) {
-		if ( ! self::is_active_for_request() || ! is_array( $args ) ) {
-			return $args;
-		}
-		if ( ! isset( $args['attributes'] ) || ! is_array( $args['attributes'] ) ) {
-			$args['attributes'] = array();
-		}
-
-		$args['attributes'] = array_merge( $args['attributes'], self::button_attributes( $product ) );
-
-		return $args;
-	}
-
-	/**
-	 * Catalog data attributes for an add-to-cart control.
-	 *
-	 * @since 1.1.0
-	 *
-	 * @param object $product Product.
-	 * @return array<string,string>
-	 */
-	public static function button_attributes( $product ) {
-		$item       = Hardal_Analytics_WooCommerce_Items::item_from_product( $product, 1, null );
-		$attributes = array(
-			'data-hardal-item-id'   => (string) $item['item_id'],
-			'data-hardal-item-name' => (string) $item['item_name'],
-			'data-hardal-price'     => (string) $item['price'],
-			'data-hardal-currency'  => Hardal_Analytics_WooCommerce_Items::store_currency(),
-		);
-		if ( isset( $item['item_category'] ) ) {
-			$attributes['data-hardal-item-category'] = (string) $item['item_category'];
-		}
-		if ( isset( $item['item_brand'] ) ) {
-			$attributes['data-hardal-item-brand'] = (string) $item['item_brand'];
-		}
-		return $attributes;
-	}
-
-	/**
 	 * JSON view_item for a public product id.
 	 *
 	 * @since 1.1.0
@@ -316,18 +279,11 @@ class Hardal_Analytics_WooCommerce_Module implements Hardal_Analytics_Module {
 	public function ajax_view_item() {
 		$product_id = absint( $this->request_value( 'product_id' ) );
 		$product    = $this->public_product( $product_id );
-		$event      = null;
 		$payload    = null;
 		if ( $product && $this->endpoint_settings_allow() ) {
 			$payload = Hardal_Analytics_WooCommerce_Items::view_item( $product, Hardal_Analytics_WooCommerce_Items::store_currency() );
-			$event   = 'view_item';
 		}
-		wp_send_json_success(
-			array(
-				'event'   => $event,
-				'payload' => $payload,
-			)
-		);
+		$this->send_event( 'view_item', $payload );
 	}
 
 	/**
@@ -340,20 +296,16 @@ class Hardal_Analytics_WooCommerce_Module implements Hardal_Analytics_Module {
 	public function ajax_add_to_cart() {
 		$variation_id = absint( $this->request_value( 'variation_id' ) );
 		$product_id   = absint( $this->request_value( 'product_id' ) );
-		$quantity     = absint( $this->request_value( 'quantity' ) );
+		$quantity     = abs( (float) $this->request_value( 'quantity' ) );
 		$product      = $this->public_product( $variation_id > 0 ? $variation_id : $product_id );
-		$event        = null;
 		$payload      = null;
+		if ( $variation_id && $product && ( ! $product->is_type( 'variation' ) || (int) $product->get_parent_id() !== $product_id ) ) {
+			$product = null;
+		}
 		if ( $product && $this->endpoint_settings_allow() ) {
 			$payload = Hardal_Analytics_WooCommerce_Items::add_to_cart( $product, $quantity, Hardal_Analytics_WooCommerce_Items::store_currency() );
-			$event   = 'add_to_cart';
 		}
-		wp_send_json_success(
-			array(
-				'event'   => $event,
-				'payload' => $payload,
-			)
-		);
+		$this->send_event( 'add_to_cart', $payload );
 	}
 
 	/**
@@ -364,26 +316,7 @@ class Hardal_Analytics_WooCommerce_Module implements Hardal_Analytics_Module {
 	 * @return void
 	 */
 	public function ajax_begin_checkout() {
-		$this->request_value( 'currency' );
-		$event   = null;
-		$payload = null;
-		$cart    = null;
-		if ( function_exists( 'WC' ) ) {
-			$woocommerce = WC();
-			if ( is_object( $woocommerce ) && isset( $woocommerce->cart ) ) {
-				$cart = $woocommerce->cart;
-			}
-		}
-		if ( $cart && $this->endpoint_settings_allow() ) {
-			$payload = Hardal_Analytics_WooCommerce_Items::begin_checkout( $cart, Hardal_Analytics_WooCommerce_Items::store_currency() );
-			$event   = 'begin_checkout';
-		}
-		wp_send_json_success(
-			array(
-				'event'   => $event,
-				'payload' => $payload,
-			)
-		);
+		$this->send_cart_event( 'begin_checkout' );
 	}
 
 	/**
@@ -394,23 +327,59 @@ class Hardal_Analytics_WooCommerce_Module implements Hardal_Analytics_Module {
 	 * @return void
 	 */
 	public function ajax_purchase() {
-		$order_id = absint( $this->request_value( 'order_id' ) );
-		$key      = $this->request_value( 'key' );
-		$event    = null;
-		$payload  = null;
-		$order    = function_exists( 'wc_get_order' ) ? wc_get_order( $order_id ) : null;
-		if ( $order && $this->endpoint_settings_allow() && Hardal_Analytics_WooCommerce_Items::order_key_matches( $order, $key ) ) {
-			$payload = Hardal_Analytics_WooCommerce_Items::claim_purchase( $order );
-			if ( null !== $payload ) {
-				$event = 'purchase';
+		$payload = null;
+		if ( $this->private_request() && $this->valid_nonce() && $this->endpoint_settings_allow() ) {
+			$id    = absint( $this->request_value( 'order_id' ) );
+			$key   = $this->request_value( 'key' );
+			$order = $id && $key ? wc_get_order( $id ) : null;
+			if ( Hardal_Analytics_WooCommerce_Items::order_key_matches( $order, $key ) && $this->can_view_order( $id, $order ) ) {
+				$payload = Hardal_Analytics_WooCommerce_Items::purchase( $order );
+				if ( $payload ) {
+					Hardal_Analytics_WooCommerce_Items::mark_purchase_served( $order );
+				}
 			}
 		}
-		wp_send_json_success(
-			array(
-				'event'   => $event,
-				'payload' => $payload,
-			)
-		);
+		$this->send_event( 'purchase', $payload );
+	}
+
+	/**
+	 * Keep the guest order ID when WooCommerce clears its cart session fields.
+	 *
+	 * @param int|object $order Classic checkout order ID or Store API order.
+	 */
+	public function remember_checkout_order( $order ) {
+		if ( isset( WC()->session ) && ! get_current_user_id() && $this->endpoint_settings_allow() ) {
+			$id = is_object( $order ) ? $order->get_id() : $order;
+			WC()->session->set( 'hardal_analytics_checkout_order', (int) $id );
+		}
+	}
+
+	/**
+	 * Require the signed-in owner, or a recent guest order or its checkout session.
+	 *
+	 * @param int    $id    Order ID.
+	 * @param object $order Order with a matching key.
+	 * @return bool
+	 */
+	private function can_view_order( $id, $order ) {
+		$owner = (int) $order->get_customer_id();
+		$user  = get_current_user_id();
+		if ( $owner || $user ) {
+			return $owner === $user;
+		}
+		$session = WC()->session ?? null;
+		if ( $session ) {
+			foreach ( array( 'order_awaiting_payment', 'store_api_draft_order', 'hardal_analytics_checkout_order' ) as $field ) {
+				if ( $id === (int) $session->get( $field ) ) {
+					return true;
+				}
+			}
+		}
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WooCommerce owns this filter.
+		$grace   = (int) apply_filters( 'woocommerce_order_email_verification_grace_period', 10 * MINUTE_IN_SECONDS, $order, 'order-received' );
+		$created = $order->get_date_created();
+		$age     = $created ? time() - $created->getTimestamp() : -1;
+		return $age >= 0 && $age <= min( $grace, 10 * MINUTE_IN_SECONDS );
 	}
 
 	/**
@@ -425,26 +394,7 @@ class Hardal_Analytics_WooCommerce_Module implements Hardal_Analytics_Module {
 	}
 
 	/**
-	 * Build the same payload before a click or during WooCommerce removal.
-	 *
-	 * @param object $cart WooCommerce cart.
-	 * @param string $key Cart line key.
-	 * @return array|null
-	 */
-	private function removal_payload( $cart, $key ) {
-		$lines = $cart->get_cart();
-		if ( ! isset( $lines[ $key ] ) ) {
-			return null;
-		}
-		return Hardal_Analytics_WooCommerce_Items::remove_from_cart(
-			$lines[ $key ],
-			Hardal_Analytics_WooCommerce_Items::store_currency(),
-			Hardal_Analytics_WooCommerce_Items::coupon_codes( $cart )
-		);
-	}
-
-	/**
-	 * Preserve the priced line before WooCommerce drops its product object.
+	 * Capture the priced line just before WooCommerce drops its product object.
 	 *
 	 * @param string $key  Cart line key.
 	 * @param object $cart WooCommerce cart.
@@ -453,98 +403,176 @@ class Hardal_Analytics_WooCommerce_Module implements Hardal_Analytics_Module {
 		if ( ! $this->endpoint_settings_allow() || ! isset( WC()->session ) ) {
 			return;
 		}
-		$pending = WC()->session->get( 'hardal_removals', array() );
-		// A classic click may already have reported this live line.
-		if ( true === ( $pending[ $key ] ?? null ) ) {
-			unset( $pending[ $key ] );
-		} else {
-			$pending[ $key ] = $this->removal_payload( $cart, $key );
+		$line = $cart->get_cart()[ $key ] ?? null;
+		if ( $line ) {
+			$this->record_change( $line, -$line['quantity'] );
 		}
-		WC()->session->set( 'hardal_removals', array_slice( $pending, -50, null, true ) );
 	}
 
 	/**
-	 * A restored or re-added line can be removed again.
+	 * WooCommerce recalculates the restored line at priority 20.
 	 *
-	 * @param string $key Cart line key.
+	 * @param string $key  Cart line key.
+	 * @param object $cart WooCommerce cart.
 	 */
-	public function reset_removal( $key ) {
-		if ( ! isset( WC()->session ) || ! $this->endpoint_settings_allow() ) {
+	public function capture_restoration( $key, $cart ) {
+		$line = $cart->get_cart()[ $key ] ?? null;
+		if ( $line && isset( WC()->session ) && $this->endpoint_settings_allow() ) {
+			$this->record_change( $line, $line['quantity'] );
+		}
+	}
+
+	/**
+	 * Distinguish a Store API add from a cart edit or classic add.
+	 *
+	 * @param object $product Requested product or variation.
+	 */
+	public function store_add_started( $product ) {
+		$this->store_product = (int) $product->get_id();
+	}
+
+	/**
+	 * WooCommerce reports the old quantity before it recalculates totals.
+	 *
+	 * @param string $key      Cart line key.
+	 * @param int    $quantity New quantity.
+	 * @param int    $old      Previous quantity.
+	 * @param object $cart     WooCommerce cart.
+	 */
+	public function remember_increment( $key, $quantity, $old, $cart ) {
+		if ( ! $this->store_product ) {
 			return;
 		}
-		$pending = WC()->session->get( 'hardal_removals', array() );
-		if ( isset( $pending[ $key ] ) ) {
-			unset( $pending[ $key ] );
-			WC()->session->set( 'hardal_removals', $pending );
+		$product = $cart->get_cart()[ $key ]['data'] ?? null;
+		if ( $quantity > $old && $product && $this->store_product === (int) $product->get_id() ) {
+			$this->increments[ $key ] = $quantity - $old;
+		}
+		$this->store_product = 0;
+	}
+
+	/**
+	 * Record only the added units at the confirmed line price.
+	 *
+	 * @param string $key      Cart line key.
+	 * @param int    $quantity New quantity.
+	 * @param object $cart     WooCommerce cart.
+	 */
+	public function capture_increment( $key, $quantity, $cart ) {
+		if ( ! isset( $this->increments[ $key ] ) ) {
+			return;
+		}
+		$delta = $this->increments[ $key ];
+		unset( $this->increments[ $key ] );
+		$line = $cart->get_cart()[ $key ] ?? null;
+		if ( $line && $line['quantity'] === $quantity && isset( WC()->session ) && $this->endpoint_settings_allow() ) {
+			$this->record_change( $line, $delta );
 		}
 	}
 
 	/**
-	 * JSON remove_from_cart for one cart line.
+	 * Use the successful WooCommerce hook for forms, AJAX and Store API adds.
 	 *
-	 * @since 1.2.0
-	 *
-	 * @return void
+	 * @param string $key          Cart line key.
+	 * @param int    $product_id   Product ID.
+	 * @param int    $quantity     Added quantity.
+	 * @param int    $variation_id Variation ID.
 	 */
-	public function ajax_remove_from_cart() {
-		$key     = $this->request_value( 'cart_item_key' );
-		$cart    = $this->current_cart();
-		$payload = null;
-		if ( $cart && $key && $this->endpoint_settings_allow() ) {
-			$session = WC()->session ?? null;
-			$pending = $session ? $session->get( 'hardal_removals', array() ) : array();
-			if ( true !== ( $pending[ $key ] ?? null ) ) {
-				$payload = $this->removal_payload( $cart, $key );
-				if ( $payload ) {
-					$pending[ $key ] = true;
-				} else {
-					$payload = $pending[ $key ] ?? null;
-					unset( $pending[ $key ] );
-				}
-				if ( $session ) {
-					$session->set( 'hardal_removals', $pending );
-				}
+	public function capture_form_add( $key, $product_id, $quantity, $variation_id ) {
+		$this->store_product = 0;
+		if ( ! isset( WC()->session, WC()->cart ) || ! $this->endpoint_settings_allow() ) {
+			return;
+		}
+		$submitted = absint( $this->request_value( 'add-to-cart' ) );
+		if ( $submitted && $submitted !== (int) $product_id && $submitted !== (int) $variation_id ) {
+			$group = wc_get_product( $submitted );
+			if ( $group && $group->is_type( 'grouped' ) && in_array( (int) $product_id, $group->get_children(), true ) ) {
+				$this->deferred[] = compact( 'key', 'quantity' );
+			}
+			return;
+		}
+		$line = WC()->cart->get_cart()[ $key ] ?? null;
+		if ( $line ) {
+			$this->record_change( $line, $quantity );
+		}
+	}
+
+	/**
+	 * Only user edits fire this hook. Zero is already handled by capture_removal.
+	 *
+	 * @param string    $key      Cart line key.
+	 * @param int|float $quantity New quantity.
+	 * @param int|float $old      Previous quantity.
+	 * @param object    $cart     WooCommerce cart.
+	 */
+	public function capture_quantity_edit( $key, $quantity, $old, $cart ) {
+		$delta = $quantity - $old;
+		if ( ! $delta || $quantity <= 0 || ! isset( WC()->session ) || ! $this->endpoint_settings_allow() ) {
+			return;
+		}
+		$this->deferred[] = array(
+			'key'      => $key,
+			'quantity' => $delta,
+		);
+		// Store API set_quantity() has already repriced the cart. Classic forms defer it.
+		if ( wp_is_serving_rest_request() ) {
+			$this->capture_deferred( $cart );
+		}
+	}
+
+	/**
+	 * Record grouped additions and edits at the final line price.
+	 *
+	 * @param object $cart Repriced cart.
+	 */
+	public function capture_deferred( $cart ) {
+		$changes        = $this->deferred;
+		$this->deferred = array();
+		foreach ( $changes as $change ) {
+			$line = $cart->get_cart()[ $change['key'] ] ?? null;
+			if ( $line ) {
+				$this->record_change( $line, $change['quantity'] );
 			}
 		}
-		$this->send_event( $payload ? 'remove_from_cart' : null, $payload );
 	}
 
 	/**
-	 * JSON add_shipping_info for the selected shipping method.
+	 * Bind short-lived confirmations to this site's WooCommerce session.
 	 *
-	 * @since 1.2.0
-	 *
-	 * @return void
+	 * @return string
 	 */
-	public function ajax_shipping_info() {
-		$tier    = $this->request_value( 'shipping_tier' );
-		$cart    = $this->current_cart();
-		$event   = null;
-		$payload = null;
-		if ( $cart && '' !== $tier && $this->endpoint_settings_allow() ) {
-			$payload = Hardal_Analytics_WooCommerce_Items::add_shipping_info( $cart, Hardal_Analytics_WooCommerce_Items::store_currency(), $tier );
-			$event   = 'add_shipping_info';
-		}
-		$this->send_event( $event, $payload );
+	private function cart_index() {
+		$customer = WC()->session->get_customer_id();
+		return $customer ? 'hardal_analytics_cart_' . hash( 'sha256', get_current_blog_id() . ':' . $customer . ':' . wp_get_session_token() ) : '';
 	}
 
 	/**
-	 * JSON add_payment_info for the selected payment method.
+	 * Keep the price at mutation time, even when the cart is emptied later.
 	 *
-	 * @since 1.2.0
-	 *
-	 * @return void
+	 * @param array     $line  Cart line.
+	 * @param int|float $delta Signed quantity change.
 	 */
-	public function ajax_payment_info() {
-		$type    = $this->request_value( 'payment_type' );
-		$cart    = $this->current_cart();
-		$event   = null;
-		$payload = null;
-		if ( $cart && '' !== $type && $this->endpoint_settings_allow() ) {
-			$payload = Hardal_Analytics_WooCommerce_Items::add_payment_info( $cart, Hardal_Analytics_WooCommerce_Items::store_currency(), $type );
-			$event   = 'add_payment_info';
+	private function record_change( array $line, $delta ) {
+		$currency = Hardal_Analytics_WooCommerce_Items::store_currency();
+		if ( ! Hardal_Analytics_WooCommerce_Items::valid_currency( $currency ) ) {
+			return;
 		}
-		$this->send_event( $event, $payload );
+		$payload = Hardal_Analytics_WooCommerce_Items::cart_change( $line, $currency, abs( $delta ) );
+		if ( ! $payload ) {
+			return;
+		}
+		$key = $this->cart_index();
+		if ( ! $key ) {
+			return;
+		}
+		$changes = get_transient( $key );
+		$changes = $changes ? $changes : array();
+
+		$changes[] = array(
+			'event'   => $delta > 0 ? 'add_to_cart' : 'remove_from_cart',
+			'payload' => $payload,
+			'expires' => time() + 300,
+		);
+		set_transient( $key, array_slice( $changes, -50 ), 300 );
 	}
 
 	/**
@@ -555,17 +583,23 @@ class Hardal_Analytics_WooCommerce_Module implements Hardal_Analytics_Module {
 	 * @return void
 	 */
 	public function ajax_item_list() {
-		$ids       = $this->id_list( $this->request_value( 'product_ids' ) );
-		$list_id   = $this->request_value( 'item_list_id' );
-		$list_name = $this->request_value( 'item_list_name' );
-		$products  = $this->products_from_ids( $ids );
-		$event     = null;
-		$payload   = null;
-		if ( $this->endpoint_settings_allow() && $products ) {
-			$payload = Hardal_Analytics_WooCommerce_Items::view_item_list( $products, $list_id, $list_name );
-			$event   = 'view_item_list';
+		$products = array();
+		if ( $this->endpoint_settings_allow() ) {
+			$ids = explode( ',', $this->request_value( 'product_ids' ) );
+			foreach ( array_slice( $ids, 0, 100 ) as $id ) {
+				$product = $this->public_product( absint( $id ) );
+				if ( $product ) {
+					$products[] = $product;
+				}
+			}
 		}
-		$this->send_event( $event, $payload );
+
+		$payload = Hardal_Analytics_WooCommerce_Items::view_item_list(
+			$products,
+			$this->request_value( 'item_list_id' ),
+			$this->request_value( 'item_list_name' )
+		);
+		$this->send_event( 'view_item_list', $payload );
 	}
 
 	/**
@@ -577,170 +611,186 @@ class Hardal_Analytics_WooCommerce_Module implements Hardal_Analytics_Module {
 	 */
 	public function ajax_select_item() {
 		$product_id = absint( $this->request_value( 'product_id' ) );
-		$index      = absint( $this->request_value( 'index' ) );
 		$list_id    = $this->request_value( 'item_list_id' );
 		$list_name  = $this->request_value( 'item_list_name' );
 		$product    = $this->public_product( $product_id );
-		$event      = null;
 		$payload    = null;
 		if ( $product && $this->endpoint_settings_allow() ) {
-			$payload = Hardal_Analytics_WooCommerce_Items::select_item( $product, $list_id, $list_name, $index );
-			$event   = 'select_item';
+			$payload = Hardal_Analytics_WooCommerce_Items::select_item( $product, $list_id, $list_name );
 		}
-		$this->send_event( $event, $payload );
+		$this->send_event( 'select_item', $payload );
 	}
 
 	/**
-	 * Minimal cart snapshot for Blocks events without line details.
-	 *
-	 * @return array
+	 * Issue the session nonce outside cacheable HTML.
 	 */
-	private function cart_snapshot() {
-		$cart  = $this->current_cart();
-		$items = array();
-		if ( $cart && $this->endpoint_settings_allow() ) {
-			foreach ( $cart->get_cart() as $key => $line ) {
-				$items[ $key ] = array(
-					'product_id'   => $line['product_id'],
-					'variation_id' => $line['variation_id'] ?? 0,
-					'quantity'     => $line['quantity'],
-				);
-			}
+	public function ajax_nonce() {
+		$result = array();
+		if ( $this->private_request() ) {
+			$result['nonce'] = wp_create_nonce( 'hardal_analytics_woocommerce' );
 		}
-		return $items;
+		wp_send_json_success( $result );
 	}
 
 	/**
-	 * Confirm only the submitted product, excluding AJAX and Store API adds.
+	 * Require a nonce before consuming session events or marking an order.
 	 *
-	 * @param string $key          Cart line key.
-	 * @param int    $product_id   Product ID.
-	 * @param int    $quantity     Added quantity.
-	 * @param int    $variation_id Variation ID.
-	 * @return void
+	 * @return bool
 	 */
-	public function capture_form_add( $key, $product_id, $quantity, $variation_id ) {
-		if ( wp_doing_ajax() || ( defined( 'REST_REQUEST' ) && REST_REQUEST ) || ! isset( WC()->session, WC()->cart ) ) {
-			return;
-		}
-		$token = $this->request_value( 'hardal_form_add' );
-		if ( ! preg_match( '/^[a-z0-9]{1,32}$/', $token ) || ! $this->endpoint_settings_allow() ) {
-			return;
-		}
-		if ( (int) $this->request_value( 'add-to-cart' ) !== (int) $product_id || (int) $this->request_value( 'variation_id' ) !== (int) $variation_id ) {
-			return;
-		}
-		$product = WC()->cart->get_cart()[ $key ]['data'] ?? null;
-		if ( ! $product ) {
-			return;
-		}
-		$pending           = WC()->session->get( 'hardal_form_adds', array() );
-		$pending[ $token ] = array(
-			'expires' => time() + 300,
-			'payload' => Hardal_Analytics_WooCommerce_Items::add_to_cart( $product, $quantity, Hardal_Analytics_WooCommerce_Items::store_currency() ),
-		);
-		WC()->session->set( 'hardal_form_adds', array_slice( $pending, -20, null, true ) );
+	private function valid_nonce() {
+		$nonce = isset( $_POST['nonce'] ) && is_string( $_POST['nonce'] ) ? sanitize_text_field( wp_unslash( $_POST['nonce'] ) ) : '';
+		return (bool) wp_verify_nonce( $nonce, 'hardal_analytics_woocommerce' );
 	}
 
 	/**
-	 * Consume this navigation's confirmation and discard expired entries.
+	 * Require a same-origin POST for private data.
 	 *
-	 * @return array|null
+	 * @return bool
 	 */
-	private function consume_form_add() {
-		if ( ! $this->endpoint_settings_allow() || ! isset( WC()->session ) ) {
-			return null;
+	private function private_request() {
+		nocache_headers();
+		$site   = wp_parse_url( home_url( '/' ) );
+		$origin = $site['scheme'] . '://' . $site['host'];
+		if ( isset( $site['port'] ) ) {
+			$origin .= ':' . $site['port'];
 		}
-		$pending = WC()->session->get( 'hardal_form_adds', array() );
-		if ( ! $pending ) {
-			return null;
-		}
-		$token   = $this->request_value( 'hardal_form_add' );
-		$payload = null;
-		$count   = count( $pending );
-		foreach ( $pending as $key => $entry ) {
-			if ( $entry['expires'] <= time() ) {
-				unset( $pending[ $key ] );
-			} elseif ( (string) $key === $token ) {
-				$payload = $entry['payload'];
-				unset( $pending[ $key ] );
-			}
-		}
-		if ( count( $pending ) !== $count ) {
-			WC()->session->set( 'hardal_form_adds', $pending );
-		}
-		return $payload;
+		return isset( $_SERVER['REQUEST_METHOD'], $_SERVER['HTTP_X_HARDAL_REQUEST'], $_SERVER['HTTP_ORIGIN'] )
+			&& 'POST' === sanitize_text_field( wp_unslash( $_SERVER['REQUEST_METHOD'] ) )
+			&& '1' === sanitize_text_field( wp_unslash( $_SERVER['HTTP_X_HARDAL_REQUEST'] ) )
+			&& sanitize_text_field( wp_unslash( $_SERVER['HTTP_ORIGIN'] ) ) === $origin;
 	}
 
 	/**
-	 * JSON session: consented identify traits and one-time login or signup events.
-	 *
-	 * Identity is returned only to the authenticated request. It is never printed
-	 * into the page HTML.
-	 *
-	 * @since 1.2.0
-	 *
-	 * @return void
+	 * Return only this session's confirmed events and requested traits.
 	 */
 	public function ajax_session() {
-		if ( '1' === $this->request_value( 'cart_only' ) ) {
-			wp_send_json_success( array( 'cart' => $this->cart_snapshot() ) );
-			return;
-		}
-		$user_id  = function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0;
-		$events   = array();
-		$identify = null;
-		if ( $user_id > 0 ) {
-			if ( $this->endpoint_settings_allow() ) {
-				$events = self::consume_user_events( $user_id );
-			} else {
-				self::discard_user_events( $user_id );
-			}
-			if ( $this->identify_allowed() ) {
-				$identify = self::identity_for_user( $user_id );
-			}
-		}
-		$add = $this->consume_form_add();
-		if ( $add ) {
-			$events[] = array(
-				'event'   => 'add_to_cart',
-				'payload' => $add,
-			);
-		}
-		wp_send_json_success(
-			array(
-				'identify' => $identify,
-				'events'   => $events,
-				'cart'     => $this->cart_snapshot(),
-			)
+		$result = array(
+			'identify' => null,
+			'events'   => array(),
 		);
+		if ( $this->private_request() ) {
+			if ( ! $this->valid_nonce() ) {
+				$result['code']  = 'invalid_nonce';
+				$result['nonce'] = wp_create_nonce( 'hardal_analytics_woocommerce' );
+				wp_send_json_error( $result, 403 );
+				return;
+			}
+			$user_id = get_current_user_id();
+			if ( $this->endpoint_settings_allow() ) {
+				$result['events'] = $this->take_events( $user_id );
+			}
+			if ( $user_id && '1' === $this->request_value( 'identify' ) && $this->identify_allowed() ) {
+				$result['identify'] = self::identity_for_user( $user_id );
+			}
+		}
+		wp_send_json_success( $result );
 	}
 
 	/**
-	 * Remember a front-end login so the next page can emit it once.
+	 * Read and clear changes for this browser session.
 	 *
-	 * @since 1.2.0
+	 * @param int $user_id Authenticated user or zero for a guest.
+	 * @return array
+	 */
+	private function take_events( $user_id ) {
+		$events = array();
+		if ( $user_id ) {
+			$key     = self::account_index( $user_id, wp_get_session_token() );
+			$account = get_transient( $key );
+			if ( $account ) {
+				$events = $account;
+				delete_transient( $key );
+			}
+		}
+		$key     = isset( WC()->session ) ? $this->cart_index() : '';
+		$changes = $key ? get_transient( $key ) : false;
+		if ( $changes ) {
+			delete_transient( $key );
+			foreach ( $changes as $change ) {
+				if ( $change['expires'] > time() ) {
+					unset( $change['expires'] );
+					$events[] = $change;
+				}
+			}
+		}
+		return $events;
+	}
+
+	/**
+	 * Build the account event index for this site and session.
+	 *
+	 * @param int    $user_id User ID.
+	 * @param string $token   Authentication session.
+	 * @return string Site- and session-specific lookup key.
+	 */
+	private static function account_index( $user_id, $token ) {
+		return 'hardal_analytics_account_' . hash( 'sha256', get_current_blog_id() . ':' . $user_id . ':' . $token );
+	}
+
+	/**
+	 * Queue an account event for the newly issued session.
+	 *
+	 * @param int    $user_id User ID.
+	 * @param string $name    Account event.
+	 */
+	private static function record_account( $user_id, $name ) {
+		$index = self::$issued_sessions[ $user_id ] ?? '';
+		if ( ! $index || ! class_exists( 'WooCommerce' ) ) {
+			return;
+		}
+		$settings = Hardal_Analytics_Settings::get();
+		if ( self::setting_flag( $settings, 'woocommerce_enabled' ) && Hardal_Analytics_Validator::resolve( $settings ) ) {
+			$events   = get_transient( $index );
+			$events   = $events ? $events : array();
+			$events[] = array(
+				'event'   => $name,
+				'payload' => array( 'method' => 'WordPress' ),
+			);
+			set_transient( $index, $events, 300 );
+		}
+	}
+
+	/**
+	 * The wp_login hook still sees the incoming cookie. Bind events to the newly
+	 * issued session instead. WooCommerce creates the customer first.
+	 *
+	 * @param string $cookie     Unused.
+	 * @param int    $expire     Unused.
+	 * @param int    $expiration Unused.
+	 * @param int    $user_id    User ID.
+	 * @param string $scheme     Unused.
+	 * @param string $token      New session.
+	 */
+	public static function on_logged_in_cookie( $cookie, $expire, $expiration, $user_id, $scheme, $token ) {
+		if ( ! $token ) {
+			return;
+		}
+		self::$issued_sessions[ $user_id ] = self::account_index( $user_id, $token );
+		if ( isset( self::$registrations[ $user_id ] ) ) {
+			self::record_account( $user_id, 'sign_up' );
+			unset( self::$registrations[ $user_id ] );
+		}
+	}
+
+	/**
+	 * Queue a login event for the authenticated user.
 	 *
 	 * @param string $user_login User login. Unused.
 	 * @param object $user       User object.
-	 * @return void
 	 */
 	public static function on_login( $user_login, $user ) {
-		unset( $user_login );
-		$user_id = ( is_object( $user ) && isset( $user->ID ) ) ? (int) $user->ID : 0;
-		self::mark_user_flag( $user_id, '_hardal_pending_login' );
+		if ( isset( $user->ID ) ) {
+			self::record_account( (int) $user->ID, 'login' );
+		}
 	}
 
 	/**
-	 * Remember account registration so the next page can emit sign_up once.
+	 * Remember the registration until a session is issued.
 	 *
-	 * @since 1.2.0
-	 *
-	 * @param int $customer_id New customer id.
-	 * @return void
+	 * @param int $customer_id New customer ID.
 	 */
 	public static function on_created_customer( $customer_id ) {
-		self::mark_user_flag( (int) $customer_id, '_hardal_pending_signup' );
+		self::$registrations[ $customer_id ] = true;
 	}
 
 	/**
@@ -752,38 +802,39 @@ class Hardal_Analytics_WooCommerce_Module implements Hardal_Analytics_Module {
 	 * @return array<string,mixed>|null
 	 */
 	public static function identity_for_user( $user_id ) {
-		if ( $user_id < 1 || ! function_exists( 'get_userdata' ) ) {
+		if ( $user_id < 1 || ( is_multisite() && ! is_user_member_of_blog( $user_id, get_current_blog_id() ) ) ) {
 			return null;
 		}
 		$user = get_userdata( $user_id );
 		if ( ! $user ) {
 			return null;
 		}
-		$email = self::user_meta_value( $user_id, 'billing_email' );
-		if ( '' === $email && isset( $user->user_email ) ) {
-			$email = (string) $user->user_email;
-		}
-		$first = self::user_meta_value( $user_id, 'billing_first_name' );
-		if ( '' === $first && isset( $user->first_name ) ) {
-			$first = (string) $user->first_name;
-		}
-		$last = self::user_meta_value( $user_id, 'billing_last_name' );
-		if ( '' === $last && isset( $user->last_name ) ) {
-			$last = (string) $user->last_name;
-		}
-		return Hardal_Analytics_WooCommerce_Items::identity(
-			$user_id,
-			array(
-				'email'     => $email,
-				'firstName' => $first,
-				'lastName'  => $last,
-				'phone'     => self::user_meta_value( $user_id, 'billing_phone' ),
-				'city'      => self::user_meta_value( $user_id, 'billing_city' ),
-				'state'     => self::user_meta_value( $user_id, 'billing_state' ),
-				'zip'       => self::user_meta_value( $user_id, 'billing_postcode' ),
-				'country'   => self::user_meta_value( $user_id, 'billing_country' ),
-			)
+
+		$traits = array(
+			'email'     => $user->user_email ?? '',
+			'firstName' => $user->first_name ?? '',
+			'lastName'  => $user->last_name ?? '',
 		);
+		// Shared billing metadata has no store provenance on multisite.
+		if ( ! is_multisite() ) {
+			$fields = array(
+				'email'     => 'email',
+				'firstName' => 'first_name',
+				'lastName'  => 'last_name',
+				'phone'     => 'phone',
+				'city'      => 'city',
+				'state'     => 'state',
+				'zip'       => 'postcode',
+				'country'   => 'country',
+			);
+			foreach ( $fields as $trait => $field ) {
+				$value = get_user_meta( $user_id, 'billing_' . $field, true );
+				if ( is_scalar( $value ) && '' !== trim( (string) $value ) ) {
+					$traits[ $trait ] = $value;
+				}
+			}
+		}
+		return Hardal_Analytics_WooCommerce_Items::identity( $user_id, $traits );
 	}
 
 	/**
@@ -801,10 +852,7 @@ class Hardal_Analytics_WooCommerce_Module implements Hardal_Analytics_Module {
 			return false;
 		}
 		$settings = Hardal_Analytics_Settings::get();
-		$enabled  = array_key_exists( 'woocommerce_enabled', $settings )
-			? Hardal_Analytics_Validator::to_bool( $settings['woocommerce_enabled'] )
-			: true;
-		return $enabled && null !== Hardal_Analytics_Validator::resolve( $settings );
+		return self::setting_flag( $settings, 'woocommerce_enabled' ) && null !== Hardal_Analytics_Validator::resolve( $settings );
 	}
 
 	/**
@@ -816,37 +864,14 @@ class Hardal_Analytics_WooCommerce_Module implements Hardal_Analytics_Module {
 	 * @return void
 	 */
 	private function send_cart_event( $event ) {
-		$this->request_value( 'nonce' );
-		$cart    = $this->current_cart();
 		$payload = null;
-		$name    = null;
-		if ( $cart && $this->endpoint_settings_allow() ) {
-			if ( 'view_cart' === $event ) {
-				$payload = Hardal_Analytics_WooCommerce_Items::view_cart( $cart, Hardal_Analytics_WooCommerce_Items::store_currency() );
-			} else {
-				$payload = Hardal_Analytics_WooCommerce_Items::begin_checkout( $cart, Hardal_Analytics_WooCommerce_Items::store_currency() );
-			}
-			$name = $event;
+		if ( $this->private_request() && $this->endpoint_settings_allow() && isset( WC()->cart ) ) {
+			$currency = Hardal_Analytics_WooCommerce_Items::store_currency();
+			$payload  = 'view_cart' === $event
+				? Hardal_Analytics_WooCommerce_Items::view_cart( WC()->cart, $currency )
+				: Hardal_Analytics_WooCommerce_Items::begin_checkout( WC()->cart, $currency );
 		}
-		$this->send_event( $name, $payload );
-	}
-
-	/**
-	 * Current WooCommerce cart, or null.
-	 *
-	 * @since 1.2.0
-	 *
-	 * @return object|null
-	 */
-	private function current_cart() {
-		if ( ! function_exists( 'WC' ) ) {
-			return null;
-		}
-		$woocommerce = WC();
-		if ( is_object( $woocommerce ) && isset( $woocommerce->cart ) ) {
-			return $woocommerce->cart;
-		}
-		return null;
+		$this->send_event( $event, $payload );
 	}
 
 	/**
@@ -859,31 +884,17 @@ class Hardal_Analytics_WooCommerce_Module implements Hardal_Analytics_Module {
 	 * @return void
 	 */
 	private function send_event( $event, $payload ) {
+		nocache_headers();
+		if ( empty( $payload['items'] ) || ( isset( $payload['currency'] ) && ! Hardal_Analytics_WooCommerce_Items::valid_currency( $payload['currency'] ) ) ) {
+			$event   = null;
+			$payload = null;
+		}
 		wp_send_json_success(
 			array(
 				'event'   => $event,
 				'payload' => $payload,
 			)
 		);
-	}
-
-	/**
-	 * Product ids from a comma-separated list.
-	 *
-	 * @since 1.2.0
-	 *
-	 * @param string $raw Raw ids.
-	 * @return int[]
-	 */
-	private function id_list( $raw ) {
-		$ids = array();
-		foreach ( explode( ',', (string) $raw ) as $part ) {
-			$id = absint( $part );
-			if ( $id > 0 ) {
-				$ids[] = $id;
-			}
-		}
-		return $ids;
 	}
 
 	/**
@@ -895,42 +906,25 @@ class Hardal_Analytics_WooCommerce_Module implements Hardal_Analytics_Module {
 	 * @return WC_Product|null
 	 */
 	private function public_product( $id ) {
-		if ( ! $id || ! function_exists( 'wc_get_product' ) ) {
+		$product = $this->published_product( $id );
+		if ( $product && $product->is_type( 'variation' ) && ! $this->published_product( $product->get_parent_id() ) ) {
 			return null;
 		}
-		$product = wc_get_product( $id );
-		if ( ! $product || 'publish' !== $product->get_status() || '' !== get_post_field( 'post_password', $id, 'raw' ) ) {
-			return null;
-		}
-
-		$catalog_product = $product;
-		if ( $product->is_type( 'variation' ) ) {
-			$parent_id       = $product->get_parent_id();
-			$catalog_product = $parent_id ? wc_get_product( $parent_id ) : null;
-			if ( ! $catalog_product || 'publish' !== $catalog_product->get_status() || '' !== get_post_field( 'post_password', $parent_id, 'raw' ) ) {
-				return null;
-			}
-		}
-		return 'hidden' === $catalog_product->get_catalog_visibility() ? null : $product;
+		return $product;
 	}
 
 	/**
-	 * Load products in the given order.
+	 * Apply the same visibility rules to a variation and its parent.
 	 *
-	 * @since 1.2.0
-	 *
-	 * @param int[] $ids Product ids.
-	 * @return object[]
+	 * @param int $id Product ID.
+	 * @return WC_Product|null
 	 */
-	private function products_from_ids( array $ids ) {
-		$products = array();
-		foreach ( $ids as $id ) {
-			$product = $this->public_product( $id );
-			if ( $product ) {
-				$products[] = $product;
-			}
+	private function published_product( $id ) {
+		$product = $id ? wc_get_product( $id ) : null;
+		if ( ! $product || 'publish' !== $product->get_status() || 'hidden' === $product->get_catalog_visibility() ) {
+			return null;
 		}
-		return $products;
+		return '' === get_post_field( 'post_password', $id, 'raw' ) ? $product : null;
 	}
 
 	/**
@@ -946,111 +940,22 @@ class Hardal_Analytics_WooCommerce_Module implements Hardal_Analytics_Module {
 	}
 
 	/**
-	 * Read and clear one-time account events.
-	 *
-	 * @since 1.2.0
-	 *
-	 * @param int $user_id User id.
-	 * @return array<int,array<string,mixed>>
-	 */
-	private static function consume_user_events( $user_id ) {
-		$flags  = array(
-			'signup' => self::user_meta_value( $user_id, '_hardal_pending_signup' ),
-			'login'  => self::user_meta_value( $user_id, '_hardal_pending_login' ),
-		);
-		$events = Hardal_Analytics_WooCommerce_Items::consume_account_flags( $flags );
-		if ( '' === $flags['signup'] ) {
-			self::delete_user_flag( $user_id, '_hardal_pending_signup' );
-		}
-		if ( '' === $flags['login'] ) {
-			self::delete_user_flag( $user_id, '_hardal_pending_login' );
-		}
-		return $events;
-	}
-
-	/**
-	 * Drop pending account events without emitting them.
-	 *
-	 * @since 1.2.0
-	 *
-	 * @param int $user_id User id.
-	 * @return void
-	 */
-	private static function discard_user_events( $user_id ) {
-		self::delete_user_flag( $user_id, '_hardal_pending_signup' );
-		self::delete_user_flag( $user_id, '_hardal_pending_login' );
-	}
-
-	/**
-	 * Store a one-time account flag.
-	 *
-	 * @since 1.2.0
-	 *
-	 * @param int    $user_id User id.
-	 * @param string $key     Meta key.
-	 * @return void
-	 */
-	private static function mark_user_flag( $user_id, $key ) {
-		if ( $user_id < 1 || ! function_exists( 'update_user_meta' ) ) {
-			return;
-		}
-		update_user_meta( $user_id, $key, '1' );
-	}
-
-	/**
-	 * Delete a one-time account flag.
-	 *
-	 * @since 1.2.0
-	 *
-	 * @param int    $user_id User id.
-	 * @param string $key     Meta key.
-	 * @return void
-	 */
-	private static function delete_user_flag( $user_id, $key ) {
-		if ( $user_id < 1 || ! function_exists( 'delete_user_meta' ) ) {
-			return;
-		}
-		delete_user_meta( $user_id, $key );
-	}
-
-	/**
-	 * One user meta value as a string.
-	 *
-	 * @since 1.2.0
-	 *
-	 * @param int    $user_id User id.
-	 * @param string $key     Meta key.
-	 * @return string
-	 */
-	private static function user_meta_value( $user_id, $key ) {
-		if ( ! function_exists( 'get_user_meta' ) ) {
-			return '';
-		}
-		$value = get_user_meta( $user_id, $key, true );
-		if ( is_array( $value ) || is_object( $value ) ) {
-			return '';
-		}
-		return trim( (string) $value );
-	}
-
-	/**
 	 * Read one storefront request field.
 	 *
-	 * A nonce is verified when present. Cached pages do not embed a per-visitor
-	 * nonce; purchase requests are authorized by the order key instead.
+	 * Public catalog reads have no nonce. Mutations also require valid_nonce().
 	 *
 	 * @since 1.1.0
 	 *
 	 * @param string $key Request key.
-	 * @return string
+	 * @return string Sanitized text.
 	 */
 	private function request_value( $key ) {
-		$nonce = isset( $_REQUEST['nonce'] ) ? sanitize_text_field( wp_unslash( $_REQUEST['nonce'] ) ) : '';
+		$nonce = isset( $_REQUEST['nonce'] ) && is_string( $_REQUEST['nonce'] ) ? sanitize_text_field( wp_unslash( $_REQUEST['nonce'] ) ) : '';
 		$valid = wp_verify_nonce( $nonce, 'hardal_analytics_woocommerce' );
-		if ( '' !== $nonce && ! $valid ) {
+		if ( isset( $_REQUEST['nonce'] ) && ! $valid ) {
 			return '';
 		}
-		if ( ! isset( $_REQUEST[ $key ] ) ) {
+		if ( ! isset( $_REQUEST[ $key ] ) || ! is_string( $_REQUEST[ $key ] ) ) {
 			return '';
 		}
 		return sanitize_text_field( wp_unslash( $_REQUEST[ $key ] ) );
@@ -1059,5 +964,6 @@ class Hardal_Analytics_WooCommerce_Module implements Hardal_Analytics_Module {
 
 add_action( 'before_woocommerce_init', array( 'Hardal_Analytics_WooCommerce_Module', 'declare_compatibility' ) );
 add_action( 'hardal_analytics_register_modules', array( 'Hardal_Analytics_WooCommerce_Module', 'register_with_plugin' ) );
-add_action( 'wp_login', array( 'Hardal_Analytics_WooCommerce_Module', 'on_login' ), 10, 2 ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound
-add_action( 'woocommerce_created_customer', array( 'Hardal_Analytics_WooCommerce_Module', 'on_created_customer' ) ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound
+add_action( 'set_logged_in_cookie', array( 'Hardal_Analytics_WooCommerce_Module', 'on_logged_in_cookie' ), 10, 6 );
+add_action( 'wp_login', array( 'Hardal_Analytics_WooCommerce_Module', 'on_login' ), 10, 2 );
+add_action( 'woocommerce_created_customer', array( 'Hardal_Analytics_WooCommerce_Module', 'on_created_customer' ) );
