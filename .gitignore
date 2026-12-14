@@ -1,0 +1,6 @@
+/vendor/
+/node_modules/
+/dist/
+.phpcs-cache
+.DS_Store
+*.log

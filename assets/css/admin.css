@@ -1,0 +1,16 @@
+/**
+ * Settings → Hardal layout tweaks. Colors come from WordPress admin notices.
+ */
+
+.hardal-analytics-status ul {
+	list-style: disc;
+	margin: 0.35em 0 0.2em 1.2em;
+}
+
+.hardal-analytics-status li {
+	margin: 0.15em 0;
+}
+
+.hardal-analytics-field {
+	font-family: Consolas, Monaco, monospace;
+}
