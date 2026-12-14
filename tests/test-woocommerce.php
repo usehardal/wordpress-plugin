@@ -21,6 +21,12 @@ class Hardal_Analytics_Test_Product {
 	public $price = 0;
 	/** @var string */
 	public $type = 'simple';
+	/** @var string */
+	public $status = 'publish';
+	/** @var bool */
+	public $visible = true;
+	/** @var string */
+	public $catalog_visibility = 'visible';
 	/** @var int */
 	public $parent_id = 0;
 	/** @var object|null */
@@ -31,6 +37,18 @@ class Hardal_Analytics_Test_Product {
 	/** @return int */
 	public function get_id() {
 		return $this->id;
+	}
+	/** @return string */
+	public function get_status() {
+		return $this->status;
+	}
+	/** @return bool */
+	public function is_visible() {
+		return $this->visible;
+	}
+	/** @return string */
+	public function get_catalog_visibility() {
+		return $this->catalog_visibility;
 	}
 	/** @return string */
 	public function get_sku() {
@@ -730,6 +748,111 @@ hardal_test(
 			hardal_assert_same( array( array( 'event' => 'add_to_cart', 'payload' => $expected ) ), $GLOBALS['hardal_test']['json']['events'] );
 			$module->ajax_session();
 			hardal_assert_same( array(), $GLOBALS['hardal_test']['json']['events'] );
+		} finally {
+			$_REQUEST = $request;
+		}
+	}
+);
+
+function absint( $value ) {
+	return abs( (int) $value );
+}
+
+function wc_get_product( $id ) {
+	return $GLOBALS['hardal_test']['products'][ $id ] ?? false;
+}
+
+function get_post_field( $field, $id, $context ) {
+	return $GLOBALS['hardal_test'][ $field ][ $id ] ?? '';
+}
+
+hardal_test(
+	'storefront script receives the configured order-received endpoint',
+	static function () {
+		hardal_test_set_option( hardal_test_ready_woo_settings() );
+		$GLOBALS['hardal_test']['options']['woocommerce_checkout_order_received_endpoint'] = 'thanks';
+		$module = new Hardal_Analytics_WooCommerce_Module();
+		$module->enqueue_script();
+		$attrs = apply_filters( 'wp_script_attributes', array( 'id' => $module::SCRIPT_HANDLE . '-js' ) );
+		hardal_assert_same( 'thanks', $attrs['data-hardal-order-received'] );
+	}
+);
+
+hardal_test(
+	'product endpoints omit unpublished, protected and hidden products and their variations',
+	static function () {
+		hardal_test_set_option( hardal_test_ready_woo_settings() );
+		$module = new Hardal_Analytics_WooCommerce_Module();
+		$products = array();
+		for ( $id = 1; $id <= 7; ++$id ) {
+			$products[ $id ] = new Hardal_Analytics_Test_Product();
+			$products[ $id ]->id = $id;
+		}
+		$products[2]->status = 'draft';
+		$products[3]->status = 'private';
+		$products[4]->catalog_visibility = 'hidden';
+		$GLOBALS['hardal_test']['post_password'][5] = 'protected';
+		$products[6]->type = 'variation';
+		$products[6]->parent_id = 1;
+		$products[6]->catalog_visibility = 'hidden';
+		$products[7]->type = 'variation';
+		$products[7]->parent_id = 1;
+		$products[7]->status = 'private';
+		$GLOBALS['hardal_test']['products'] = $products;
+		$empty = array( 'event' => null, 'payload' => null );
+		$request = $_REQUEST;
+		try {
+			foreach ( array( 'view_item', 'add_to_cart', 'select_item', 'item_list' ) as $action ) {
+				$method = 'ajax_' . $action;
+				foreach ( array( 2, 3, 4, 5, 7, 99 ) as $id ) {
+					$_REQUEST = array( 'product_id' => (string) $id, 'product_ids' => (string) $id );
+					$module->$method();
+					hardal_assert_same( $empty, $GLOBALS['hardal_test']['json'] );
+				}
+				$_REQUEST = array( 'product_id' => '1', 'product_ids' => '2,1,3,4,5,7' );
+				$module->$method();
+				hardal_assert_same( 'item_list' === $action ? 'view_item_list' : $action, $GLOBALS['hardal_test']['json']['event'] );
+				hardal_assert_same( array( '1' ), array_column( $GLOBALS['hardal_test']['json']['payload']['items'], 'item_id' ) );
+			}
+			$_REQUEST = array( 'product_id' => '1', 'variation_id' => '7' );
+			$module->ajax_add_to_cart();
+			hardal_assert_same( $empty, $GLOBALS['hardal_test']['json'] );
+			$_REQUEST['variation_id'] = '6';
+			$module->ajax_add_to_cart();
+			hardal_assert_same( '6', $GLOBALS['hardal_test']['json']['payload']['items'][0]['item_id'] );
+			foreach ( array( 2, 3, 4, 5, 99 ) as $parent_id ) {
+				$products[6]->parent_id = $parent_id;
+				$module->ajax_add_to_cart();
+				hardal_assert_same( $empty, $GLOBALS['hardal_test']['json'] );
+			}
+		} finally {
+			$_REQUEST = $request;
+		}
+	}
+);
+
+hardal_test(
+	'view and select return payloads for published out-of-stock and search-only products',
+	static function () {
+		hardal_test_set_option( hardal_test_ready_woo_settings() );
+		$module = new Hardal_Analytics_WooCommerce_Module();
+		$request = $_REQUEST;
+		try {
+			// Simulate a store hiding out-of-stock items and a non-search AJAX request.
+			foreach ( array( 8 => 'visible', 9 => 'search' ) as $id => $visibility ) {
+				$product = new Hardal_Analytics_Test_Product();
+				$product->id = $id;
+				$product->visible = false;
+				$product->catalog_visibility = $visibility;
+				$GLOBALS['hardal_test']['products'][ $id ] = $product;
+				$_REQUEST = array( 'product_id' => (string) $id );
+				foreach ( array( 'view_item', 'select_item' ) as $action ) {
+					$method = 'ajax_' . $action;
+					$module->$method();
+					hardal_assert_same( $action, $GLOBALS['hardal_test']['json']['event'] );
+					hardal_assert_same( (string) $id, $GLOBALS['hardal_test']['json']['payload']['items'][0]['item_id'] );
+				}
+			}
 		} finally {
 			$_REQUEST = $request;
 		}

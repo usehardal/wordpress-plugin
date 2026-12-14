@@ -398,3 +398,27 @@ for (const accepted of [false, true]) {
 		assert.deepEqual(reload.tracked, []);
 	});
 }
+
+test('purchase resolves pretty and plain endpoints once and requires a key and numeric id', async () => {
+	for (const [endpoint, pathname, search, expected] of [
+		['', '/checkout/order-received/123/', '?key=wc_order_abc', true],
+		['', '/', '?page_id=7&order-received=123&key=wc_order_abc', true],
+		['order.done', '/checkout/order.done/123/', '?key=wc_order_abc', true],
+		['thanks', '/', '?thanks=123&key=wc_order_abc', true],
+		['thanks', '/thanks/123/', '?thanks=123&key=wc_order_abc', true],
+		['order.done', '/checkout/orderXdone/123/', '?key=wc_order_abc', false],
+		['thanks', '/', '?thanks=123', false],
+		['thanks', '/', '?thanks=123x&key=wc_order_abc', false]
+	]) {
+		const { win, doc, requests, tracked } = storefront();
+		doc.currentScript = button({ 'data-hardal-order-received': endpoint });
+		win.location = { pathname, search };
+		mount(win, doc);
+		await settle();
+		const purchases = requests.filter(url => url.searchParams.get('wc-ajax') === 'hardal_analytics_purchase');
+		assert.deepEqual(purchases.map(url => Object.fromEntries(url.searchParams)), expected ? [
+			{ 'wc-ajax': 'hardal_analytics_purchase', order_id: '123', key: 'wc_order_abc' }
+		] : [], pathname + search);
+		assert.deepEqual(tracked.map(call => call[0]), expected ? ['purchase'] : []);
+	}
+});

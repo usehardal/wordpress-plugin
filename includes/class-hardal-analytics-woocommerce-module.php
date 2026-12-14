@@ -234,7 +234,9 @@ class Hardal_Analytics_WooCommerce_Module implements Hardal_Analytics_Module {
 			static function ( $attributes ) use ( $active, $settings ) {
 				if ( isset( $attributes['id'] ) && self::SCRIPT_HANDLE . '-js' === $attributes['id'] ) {
 					$attributes['data-hardal-home'] = home_url( '/' );
-					if ( ! $active ) {
+					if ( $active ) {
+						$attributes['data-hardal-order-received'] = get_option( 'woocommerce_checkout_order_received_endpoint', 'order-received' );
+					} else {
 						$attributes['data-hardal-admin-ajax'] = admin_url( 'admin-ajax.php' );
 					}
 					if ( ! $active || ! self::setting_flag( $settings, 'woocommerce_enabled' ) ) {
@@ -313,7 +315,7 @@ class Hardal_Analytics_WooCommerce_Module implements Hardal_Analytics_Module {
 	 */
 	public function ajax_view_item() {
 		$product_id = absint( $this->request_value( 'product_id' ) );
-		$product    = function_exists( 'wc_get_product' ) ? wc_get_product( $product_id ) : null;
+		$product    = $this->public_product( $product_id );
 		$event      = null;
 		$payload    = null;
 		if ( $product && $this->endpoint_settings_allow() ) {
@@ -339,12 +341,9 @@ class Hardal_Analytics_WooCommerce_Module implements Hardal_Analytics_Module {
 		$variation_id = absint( $this->request_value( 'variation_id' ) );
 		$product_id   = absint( $this->request_value( 'product_id' ) );
 		$quantity     = absint( $this->request_value( 'quantity' ) );
-		$product      = null;
-		if ( function_exists( 'wc_get_product' ) ) {
-			$product = wc_get_product( $variation_id > 0 ? $variation_id : $product_id );
-		}
-		$event   = null;
-		$payload = null;
+		$product      = $this->public_product( $variation_id > 0 ? $variation_id : $product_id );
+		$event        = null;
+		$payload      = null;
 		if ( $product && $this->endpoint_settings_allow() ) {
 			$payload = Hardal_Analytics_WooCommerce_Items::add_to_cart( $product, $quantity, Hardal_Analytics_WooCommerce_Items::store_currency() );
 			$event   = 'add_to_cart';
@@ -581,7 +580,7 @@ class Hardal_Analytics_WooCommerce_Module implements Hardal_Analytics_Module {
 		$index      = absint( $this->request_value( 'index' ) );
 		$list_id    = $this->request_value( 'item_list_id' );
 		$list_name  = $this->request_value( 'item_list_name' );
-		$product    = function_exists( 'wc_get_product' ) ? wc_get_product( $product_id ) : null;
+		$product    = $this->public_product( $product_id );
 		$event      = null;
 		$payload    = null;
 		if ( $product && $this->endpoint_settings_allow() ) {
@@ -888,6 +887,34 @@ class Hardal_Analytics_WooCommerce_Module implements Hardal_Analytics_Module {
 	}
 
 	/**
+	 * Load a publicly readable product for a visitor-supplied ID.
+	 *
+	 * @since 1.2.0
+	 *
+	 * @param int $id Product or variation ID.
+	 * @return WC_Product|null
+	 */
+	private function public_product( $id ) {
+		if ( ! $id || ! function_exists( 'wc_get_product' ) ) {
+			return null;
+		}
+		$product = wc_get_product( $id );
+		if ( ! $product || 'publish' !== $product->get_status() || '' !== get_post_field( 'post_password', $id, 'raw' ) ) {
+			return null;
+		}
+
+		$catalog_product = $product;
+		if ( $product->is_type( 'variation' ) ) {
+			$parent_id       = $product->get_parent_id();
+			$catalog_product = $parent_id ? wc_get_product( $parent_id ) : null;
+			if ( ! $catalog_product || 'publish' !== $catalog_product->get_status() || '' !== get_post_field( 'post_password', $parent_id, 'raw' ) ) {
+				return null;
+			}
+		}
+		return 'hidden' === $catalog_product->get_catalog_visibility() ? null : $product;
+	}
+
+	/**
 	 * Load products in the given order.
 	 *
 	 * @since 1.2.0
@@ -896,12 +923,9 @@ class Hardal_Analytics_WooCommerce_Module implements Hardal_Analytics_Module {
 	 * @return object[]
 	 */
 	private function products_from_ids( array $ids ) {
-		if ( ! function_exists( 'wc_get_product' ) ) {
-			return array();
-		}
 		$products = array();
 		foreach ( $ids as $id ) {
-			$product = wc_get_product( $id );
+			$product = $this->public_product( $id );
 			if ( $product ) {
 				$products[] = $product;
 			}

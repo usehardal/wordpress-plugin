@@ -198,27 +198,23 @@
 
 	/**
 	 * @param {Location|Object} location
+	 * @param {string} [endpoint]
 	 * @return {{id: string, key: string}|null}
 	 */
-	function orderFromLocation(location) {
+	function orderFromLocation(location, endpoint) {
 		if (!location) {
 			return null;
 		}
-		var path = location.pathname || '';
-		var match = path.match(/order-received\/(\d+)/);
+		var slug = endpoint || 'order-received';
+		var escaped = slug.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+		var match = (location.pathname || '').match(new RegExp('/' + escaped + '/([0-9]+)/?$'));
 		var search = location.search || '';
-		var key = '';
-		var parts = search.replace(/^\?/, '').split('&');
-		for (var i = 0; i < parts.length; i++) {
-			var pair = parts[i].split('=');
-			if (decodeURIComponent(pair[0] || '') === 'key') {
-				key = decodeURIComponent(pair[1] || '');
-			}
-		}
-		if (!match || !key) {
+		var id = match ? match[1] : queryValue(search, slug);
+		var key = queryValue(search, 'key');
+		if (!/^[1-9][0-9]*$/.test(id) || !key) {
 			return null;
 		}
-		return { id: match[1], key: key };
+		return { id: id, key: key };
 	}
 
 	/**
@@ -327,7 +323,7 @@
 			queue.enqueue('search', { search_term: searchTerm });
 		}
 
-		var order = orderFromLocation(win.location || {});
+		var order = orderFromLocation(win.location || {}, settings.orderReceived);
 		if (order) {
 			requestEvent(fetchImpl, wcAjaxUrl(home, 'hardal_analytics_purchase', { order_id: order.id, key: order.key }), queue);
 		}
@@ -393,6 +389,7 @@
 
 		var commerceEnabled = attr(doc.currentScript, 'data-hardal-commerce') !== 'off';
 
+		settings.orderReceived = settings.orderReceived || attr(doc.currentScript, 'data-hardal-order-received');
 		settings.homeUrl = settings.homeUrl || attr(doc.currentScript, 'data-hardal-home') || homeUrl(doc);
 		var fetchImpl = settings.fetch || (win.fetch && win.fetch.bind(win));
 		var cart = null;
