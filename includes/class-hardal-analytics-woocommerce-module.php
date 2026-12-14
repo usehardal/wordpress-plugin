@@ -218,8 +218,22 @@ class Hardal_Analytics_WooCommerce_Module implements Hardal_Analytics_Module {
 	 * @return void
 	 */
 	public function enqueue_script() {
-		if ( ! self::should_enqueue_script( class_exists( 'WooCommerce' ), Hardal_Analytics_Settings::get(), Hardal_Analytics_Tracker::current_request_context() ) ) {
+		$settings = Hardal_Analytics_Settings::get();
+		$active   = class_exists( 'WooCommerce' );
+		if ( ! self::should_enqueue_script( $active, $settings, Hardal_Analytics_Tracker::current_request_context() ) ) {
 			return;
+		}
+
+		if ( ! $active || ! self::setting_flag( $settings, 'woocommerce_enabled' ) ) {
+			add_filter(
+				'wp_script_attributes',
+				static function ( $attributes ) {
+					if ( isset( $attributes['id'] ) && self::SCRIPT_HANDLE . '-js' === $attributes['id'] ) {
+						$attributes['data-hardal-commerce'] = 'off';
+					}
+					return $attributes;
+				}
+			);
 		}
 
 		wp_enqueue_script(

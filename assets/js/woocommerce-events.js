@@ -515,20 +515,22 @@
 		var queue = createQueue(win, options);
 		var settings = options || {};
 
+		var commerceEnabled = attr(doc.currentScript, 'data-hardal-commerce') !== 'off';
+
 		function jqueryAdded(event, fragments, cartHash, button) {
 			onAddedToCart(queue, button);
 		}
 
-		if (win.jQuery && win.jQuery.fn) {
+		if (commerceEnabled && win.jQuery && win.jQuery.fn) {
 			win.jQuery(doc.body).on('added_to_cart', jqueryAdded);
 			win.jQuery(doc.body).on('removed_from_cart', function (event, fragments, cartHash, button) {
 				var key = attr(button && button.jquery ? button[0] : button, 'data-cart_item_key');
 				if (key) {
-					onRemoveFromCart(queue, key, settings);
+					onRemoveFromCart(win, doc, queue, key, settings);
 				}
 			});
 		}
-		if (doc.addEventListener) {
+		if (commerceEnabled && doc.addEventListener) {
 			doc.addEventListener('click', function (event) {
 				var node = event.target;
 				while (node && node !== doc) {
@@ -536,7 +538,7 @@
 						var href = node.getAttribute('href') || '';
 						var key = queryValue(href, 'remove_item') || attr(node, 'data-cart_item_key');
 						if (key) {
-							onRemoveFromCart(queue, key, settings);
+							onRemoveFromCart(win, doc, queue, key, settings);
 						}
 						break;
 					}
@@ -550,7 +552,7 @@
 				var detail = event && event.detail;
 				var key = detail && (detail.cartItemKey || detail.cart_item_key);
 				if (key) {
-					onRemoveFromCart(queue, key, settings);
+					onRemoveFromCart(win, doc, queue, key, settings);
 				} else if (detail) {
 					var removed = payloadFromBlockDetail(detail);
 					if (removed) {
@@ -558,6 +560,8 @@
 					}
 				}
 			});
+		}
+		if (doc.addEventListener) {
 			doc.addEventListener('hardal_analytics_consent', function () {
 				maybeIdentify(win, settings);
 			});
@@ -569,22 +573,29 @@
 				var src = target && target.getAttribute && target.getAttribute('src');
 				if (src && src.indexOf('/tracker.js') !== -1) {
 					queue.flush();
+					maybeIdentify(win, settings);
 				}
 			}, true);
 		}
 
 		if (!settings.skipCollect) {
-			collectPage(doc, win, queue, settings);
-			loadSession(win, doc, queue, settings);
+			if (commerceEnabled) {
+				collectPage(doc, win, queue, settings);
+			}
+			loadSession(win, doc, queue, settings, commerceEnabled);
 		}
 
 		return {
 			queue: queue,
 			onAddedToCart: function (button, quantity) {
-				onAddedToCart(queue, button, quantity);
+				if (commerceEnabled) {
+					onAddedToCart(queue, button, quantity);
+				}
 			},
 			onBlockAddedToCart: function (detail) {
-				onBlockAddedToCart(queue, detail);
+				if (commerceEnabled) {
+					onBlockAddedToCart(queue, detail);
+				}
 			},
 			maybeIdentify: function () {
 				maybeIdentify(win, settings);
@@ -637,7 +648,7 @@
 		}
 	}
 
-	function loadSession(win, doc, queue, options) {
+	function loadSession(win, doc, queue, options, commerceEnabled) {
 		var settings = options || {};
 		var fetchImpl = settings.fetch || (win && win.fetch ? win.fetch.bind(win) : null);
 		var home = settings.homeUrl || homeUrl(doc);
@@ -645,7 +656,7 @@
 			if (!data) {
 				return;
 			}
-			if (data.events && data.events.length) {
+			if (commerceEnabled && data.events && data.events.length) {
 				for (var i = 0; i < data.events.length; i++) {
 					queue.enqueue(data.events[i].event, data.events[i].payload);
 				}
@@ -671,15 +682,15 @@
 		});
 	}
 
-	function onRemoveFromCart(queue, key, options) {
+	function onRemoveFromCart(win, doc, queue, key, options) {
 		var settings = options || {};
 		var seen = settings.removed || (settings.removed = {});
 		if (!key || seen[key]) {
 			return;
 		}
 		seen[key] = true;
-		var fetchImpl = settings.fetch;
-		var home = settings.homeUrl || '/';
+		var fetchImpl = settings.fetch || (win && win.fetch ? win.fetch.bind(win) : null);
+		var home = settings.homeUrl || homeUrl(doc);
 		requestEvent(fetchImpl, wcAjaxUrl(home, 'hardal_analytics_remove_from_cart', { cart_item_key: key }), queue);
 	}
 
@@ -748,14 +759,18 @@
 			if (!link) {
 				return;
 			}
-			var card = link;
+			var card = link.parentNode;
+			var idMatch;
 			while (card && card !== doc) {
-				if (card.className && card.className.indexOf('product') !== -1) {
-					break;
+				var classes = card.className || '';
+				if (/(?:^|\s)product(?:\s|$)/.test(classes)) {
+					idMatch = classes.match(/(?:^|\s)post-(\d+)(?:\s|$)/);
+					if (idMatch) {
+						break;
+					}
 				}
 				card = card.parentNode;
 			}
-			var idMatch = card && (card.className || '').match(/(?:^|\s)post-(\d+)(?:\s|$)/);
 			if (!idMatch) {
 				return;
 			}
