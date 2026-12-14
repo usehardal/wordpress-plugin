@@ -1,8 +1,20 @@
+<p align="center">
+  <a href="https://usehardal.com/">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://imge.usehardal.com/cdn/logo/new/svg/hnav0hronsb1fttdnmph.svg?raw=1">
+      <source media="(prefers-color-scheme: light)" srcset="https://imge.usehardal.com/cdn/logo/new/svg/ptlior6hfvknmblekenh.svg?raw=1">
+      <img src="https://imge.usehardal.com/cdn/logo/new/svg/ptlior6hfvknmblekenh.svg?raw=1" alt="Hardal" width="180">
+    </picture>
+  </a>
+</p>
+
 # Hardal Analytics for WordPress
 
 WordPress plugin that loads the Hardal web tracker, tracks successful lead forms and, when WooCommerce is active, sends Hardal's standard store events. Logged-in customers are identified only after statistics consent is granted.
 
 Version 1.3.0. Plugin slug: `hardal-analytics`. License: GPL-2.0-or-later.
+
+[![License: GPL-2.0-or-later](https://img.shields.io/badge/License-GPL--2.0--or--later-blue.svg)](LICENSE)
 
 ## Install
 
@@ -148,3 +160,9 @@ When the required settings are valid, public pages load `{tracking domain}/track
 - Standard events: https://docs.usehardal.com/setup/events/standard-events
 - Identify: https://docs.usehardal.com/setup/events/identify
 - Consent: https://docs.usehardal.com/user-guide/concepts/consent
+
+## Links
+
+- [Hardal documentation](https://docs.usehardal.com)
+- [Hardal website](https://usehardal.com)
+- [Report an issue](https://github.com/usehardal/wordpress-plugin/issues)
