@@ -93,7 +93,7 @@ vendor/bin/phpcs
 
 `php tests/run.php` is a standalone runner. It does not need WordPress or PHPUnit, and it also lints every PHP file outside `vendor/` and `dist/`.
 
-GitHub Actions workflow `validate`, job `checks`, runs these steps on pull requests and on pushes to `main`.
+GitHub Actions workflow `validate`, job `checks`, runs these steps on pull requests and on pushes to `main`. On a pull request it also rejects a head branch that is not `feature/dev-1234` or `bug/dev-1234`. Dependabot may keep a `dependabot/` branch.
 
 ## External service
 
