@@ -5,9 +5,7 @@ const assert = require('node:assert/strict');
 const {
 	createQueue,
 	payloadFromButton,
-	payloadFromBlockDetail,
 	onAddedToCart,
-	onBlockAddedToCart,
 	orderFromLocation,
 	consentGranted,
 	maybeIdentify,
@@ -88,27 +86,6 @@ test('classic AJAX added_to_cart uses the button quantity and catalog attributes
 	assert.equal(calls[0][1].items[0].item_id, 'TEE-1');
 	assert.equal(calls[0][1].items[0].item_category, 'Shirts');
 	assert.equal(payloadFromButton(element, 3).value, 59.97);
-});
-
-test('WooCommerce block added_to_cart maps Store API prices and falls back to the product id', () => {
-	const calls = [];
-	const queue = createQueue({ hrd: { track: (name, payload) => calls.push(payload) } }, createScheduler());
-	onBlockAddedToCart(queue, {
-		quantity: 2,
-		product: {
-			id: 55,
-			name: 'Hoodie',
-			sku: '',
-			prices: { price: '2500', currency_minor_unit: 2, currency_code: 'EUR' }
-		}
-	});
-	assert.equal(calls[0].currency, 'EUR');
-	assert.equal(calls[0].value, 50);
-	assert.equal(calls[0].items[0].item_id, '55');
-	assert.equal(calls[0].items[0].item_name, 'Hoodie');
-	assert.equal(calls[0].items[0].quantity, 2);
-	assert.equal(calls[0].items[0].price, 25);
-	assert.equal(payloadFromBlockDetail({ product: {} }), null);
 });
 
 test('a thrown hrd.track is retried and does not skip the earlier event', () => {
@@ -205,7 +182,7 @@ function storefront(session = {}) {
 			assert.equal(this, win);
 			const request = new URL(url);
 			requests.push(request);
-			const action = request.searchParams.get('wc-ajax').replace('hardal_analytics_', '');
+			const action = (request.searchParams.get('wc-ajax') || request.searchParams.get('action')).replace('hardal_analytics_', '');
 			return action === 'session' ? session : { event: action, payload: { items: [{ item_id: '42' }] } };
 		}
 	};
@@ -220,13 +197,17 @@ function storefront(session = {}) {
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
 test('storefront removals use browser fetch and the WordPress subdirectory', async () => {
-	const { win, doc, emit, jquery, requests, tracked } = storefront();
+	const session = { cart: { block: { product_id: 42, quantity: 1 } } };
+	const { win, doc, emit, jquery, requests, tracked } = storefront(session);
 	mount(win, doc);
 	emit('click', { target: { tagName: 'A', className: 'remove', ...button({ href: '?remove_item=classic' }) } });
 	jquery.removed_from_cart(null, null, null, button({ 'data-cart_item_key': 'ajax' }));
-	emit('wc-blocks_removed_from_cart', { detail: { cartItemKey: 'block' } });
 	await settle();
-	assert.deepEqual(requests.slice(1).map(url => url.href), ['classic', 'ajax', 'block'].map(key =>
+	session.cart = {};
+	emit('wc-blocks_removed_from_cart', { detail: {} });
+	emit('wc-blocks_removed_from_cart', { detail: {} });
+	await settle();
+	assert.deepEqual(requests.filter(url => url.searchParams.has('cart_item_key')).map(url => url.href), ['classic', 'ajax', 'block'].map(key =>
 		'https://example.com/store/?wc-ajax=hardal_analytics_remove_from_cart&cart_item_key=' + key));
 	assert.deepEqual(tracked.map(([name]) => name), Array(3).fill('remove_from_cart'));
 });
@@ -258,7 +239,7 @@ test('identify-only mode skips commerce listeners, search, page requests and ses
 	win.hrd.identify = id => identified.push(id);
 	const mounted = mount(win, doc);
 	mounted.onAddedToCart(button({ 'data-product_id': '42' }), 1);
-	mounted.onBlockAddedToCart({ product: { id: 42 }, quantity: 1 });
+
 	await settle();
 	assert.deepEqual(Object.keys(jquery), []);
 	assert.deepEqual(Object.keys(listeners).sort(), ['hardal_analytics_consent', 'load', 'wp_listen_for_consent_change']);
@@ -285,4 +266,83 @@ test('tracker load retries a pending identity once and respects denied consent',
 		emit('load', { target });
 		assert.deepEqual(identified, consent === 'granted' ? ['42'] : []);
 	}
+});
+
+test('plain permalinks use configured home for session and later requests, with discovery fallback', async () => {
+	for (const configured of [true, false]) {
+		const { win, doc, emit, requests } = storefront();
+		doc.querySelector = selector => selector.startsWith('link') ? { href: 'https://example.com/wp/index.php?rest_route=/' } : null;
+		if (configured) doc.currentScript = button({ 'data-hardal-home': 'https://example.com/shop/' });
+		mount(win, doc);
+		doc.currentScript = null;
+		emit('click', { target: { tagName: 'A', className: 'remove', ...button({ href: '?remove_item=k' }) } });
+		const base = 'https://example.com/' + (configured ? 'shop' : 'wp') + '/?wc-ajax=hardal_analytics_';
+		assert.deepEqual(requests.map(url => url.href), [base + 'session', base + 'remove_from_cart&cart_item_key=k']);
+	}
+});
+
+test('without WooCommerce the admin AJAX success envelope identifies a consenting customer', async () => {
+	const { win, doc, requests, tracked } = storefront({ success: true, data: { identify: { userId: '42' }, events: [] } });
+	const admin = 'https://example.com/wp/wp-admin/admin-ajax.php';
+	doc.currentScript = button({ 'data-hardal-commerce': 'off', 'data-hardal-admin-ajax': admin });
+	const ids = [];
+	win.wp_has_consent = () => true;
+	win.hrd.identify = id => ids.push(id);
+	mount(win, doc);
+	await settle();
+	assert.deepEqual(requests.map(url => url.href), [admin + '?action=hardal_analytics_session']);
+	assert.deepEqual(ids, ['42']);
+	assert.deepEqual(tracked, []);
+});
+
+test('Blocks uses the added quantity and variation even when the bridge repeats the event', async () => {
+	const line = { product_id: 42, variation_id: 55, quantity: 3 };
+	const session = { cart: { key: line } };
+	const { win, doc, emit, requests, tracked } = storefront(session);
+	mount(win, doc);
+	await settle();
+	session.cart = { key: { ...line, quantity: 5 } };
+	emit('wc-blocks_added_to_cart', { detail: { preserveCartData: true } });
+	emit('wc-blocks_added_to_cart', { detail: {} });
+	await settle();
+	const adds = requests.filter(url => url.searchParams.has('product_id'));
+	assert.deepEqual(adds.map(url => Object.fromEntries(url.searchParams)), [{
+		'wc-ajax': 'hardal_analytics_add_to_cart', product_id: '42', variation_id: '55', quantity: '2'
+	}]);
+	assert.deepEqual(tracked.map(([name]) => name), ['add_to_cart']);
+});
+
+test('classic and bridged adds report once in either listener order', async () => {
+	for (const first of [true, false]) {
+		const session = { cart: {} };
+		const { win, doc, emit, jquery, tracked } = storefront(session);
+		mount(win, doc);
+		await settle();
+		session.cart = { key: { product_id: 42, quantity: 1 } };
+		const classic = () => jquery.added_to_cart(null, null, null, button({ 'data-product_id': '42' }));
+		if (first) classic();
+		emit('wc-blocks_added_to_cart', { detail: {} });
+		if (!first) classic();
+		await settle();
+		assert.deepEqual(tracked.map(([name]) => name), ['add_to_cart']);
+	}
+});
+
+test('a re-added Blocks line can be removed again after a bridged classic removal', async () => {
+	const line = { product_id: 42, quantity: 1 };
+	const session = { cart: { key: line } };
+	const { win, doc, emit, jquery, tracked } = storefront(session);
+	mount(win, doc);
+	await settle();
+	session.cart = {};
+	jquery.removed_from_cart(null, null, null, button({ 'data-cart_item_key': 'key' }));
+	emit('wc-blocks_removed_from_cart', { detail: {} });
+	await settle();
+	session.cart = { key: line };
+	emit('wc-blocks_added_to_cart', { detail: { preserveCartData: false } });
+	await settle();
+	session.cart = {};
+	emit('wc-blocks_removed_from_cart', { detail: {} });
+	await settle();
+	assert.deepEqual(tracked.map(([name]) => name), ['remove_from_cart', 'add_to_cart', 'remove_from_cart']);
 });

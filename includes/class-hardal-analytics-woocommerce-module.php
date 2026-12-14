@@ -96,6 +96,10 @@ class Hardal_Analytics_WooCommerce_Module implements Hardal_Analytics_Module {
 		add_action( 'wp_enqueue_scripts', array( $this, 'enqueue_script' ), 20 );
 		add_filter( 'woocommerce_loop_add_to_cart_args', array( $this, 'loop_add_to_cart_args' ), 10, 2 );
 
+		add_action( 'woocommerce_remove_cart_item', array( $this, 'capture_removal' ), 10, 2 );
+		add_action( 'woocommerce_add_to_cart', array( $this, 'reset_removal' ) );
+		add_action( 'woocommerce_cart_item_restored', array( $this, 'reset_removal' ) );
+
 		// WooCommerce names these wc-ajax hooks. They are not Hardal hooks.
 		add_action( 'wc_ajax_hardal_analytics_view_item', array( $this, 'ajax_view_item' ) ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound
 		add_action( 'wc_ajax_nopriv_hardal_analytics_view_item', array( $this, 'ajax_view_item' ) ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound
@@ -224,17 +228,21 @@ class Hardal_Analytics_WooCommerce_Module implements Hardal_Analytics_Module {
 			return;
 		}
 
-		if ( ! $active || ! self::setting_flag( $settings, 'woocommerce_enabled' ) ) {
-			add_filter(
-				'wp_script_attributes',
-				static function ( $attributes ) {
-					if ( isset( $attributes['id'] ) && self::SCRIPT_HANDLE . '-js' === $attributes['id'] ) {
+		add_filter(
+			'wp_script_attributes',
+			static function ( $attributes ) use ( $active, $settings ) {
+				if ( isset( $attributes['id'] ) && self::SCRIPT_HANDLE . '-js' === $attributes['id'] ) {
+					$attributes['data-hardal-home'] = home_url( '/' );
+					if ( ! $active ) {
+						$attributes['data-hardal-admin-ajax'] = admin_url( 'admin-ajax.php' );
+					}
+					if ( ! $active || ! self::setting_flag( $settings, 'woocommerce_enabled' ) ) {
 						$attributes['data-hardal-commerce'] = 'off';
 					}
-					return $attributes;
 				}
-			);
-		}
+				return $attributes;
+			}
+		);
 
 		wp_enqueue_script(
 			self::SCRIPT_HANDLE,
@@ -417,6 +425,61 @@ class Hardal_Analytics_WooCommerce_Module implements Hardal_Analytics_Module {
 	}
 
 	/**
+	 * Build the same payload before a click or during WooCommerce removal.
+	 *
+	 * @param object $cart WooCommerce cart.
+	 * @param string $key Cart line key.
+	 * @return array|null
+	 */
+	private function removal_payload( $cart, $key ) {
+		$lines = $cart->get_cart();
+		if ( ! isset( $lines[ $key ] ) ) {
+			return null;
+		}
+		return Hardal_Analytics_WooCommerce_Items::remove_from_cart(
+			$lines[ $key ],
+			Hardal_Analytics_WooCommerce_Items::store_currency(),
+			Hardal_Analytics_WooCommerce_Items::coupon_codes( $cart )
+		);
+	}
+
+	/**
+	 * Preserve the priced line before WooCommerce drops its product object.
+	 *
+	 * @param string $key  Cart line key.
+	 * @param object $cart WooCommerce cart.
+	 */
+	public function capture_removal( $key, $cart ) {
+		if ( ! $this->endpoint_settings_allow() || ! isset( WC()->session ) ) {
+			return;
+		}
+		$pending = WC()->session->get( 'hardal_removals', array() );
+		// A classic click may already have reported this live line.
+		if ( true === ( $pending[ $key ] ?? null ) ) {
+			unset( $pending[ $key ] );
+		} else {
+			$pending[ $key ] = $this->removal_payload( $cart, $key );
+		}
+		WC()->session->set( 'hardal_removals', array_slice( $pending, -50, null, true ) );
+	}
+
+	/**
+	 * A restored or re-added line can be removed again.
+	 *
+	 * @param string $key Cart line key.
+	 */
+	public function reset_removal( $key ) {
+		if ( ! isset( WC()->session ) || ! $this->endpoint_settings_allow() ) {
+			return;
+		}
+		$pending = WC()->session->get( 'hardal_removals', array() );
+		if ( isset( $pending[ $key ] ) ) {
+			unset( $pending[ $key ] );
+			WC()->session->set( 'hardal_removals', $pending );
+		}
+	}
+
+	/**
 	 * JSON remove_from_cart for one cart line.
 	 *
 	 * @since 1.2.0
@@ -426,20 +489,24 @@ class Hardal_Analytics_WooCommerce_Module implements Hardal_Analytics_Module {
 	public function ajax_remove_from_cart() {
 		$key     = $this->request_value( 'cart_item_key' );
 		$cart    = $this->current_cart();
-		$event   = null;
 		$payload = null;
-		$lines   = ( $cart && method_exists( $cart, 'get_cart' ) ) ? $cart->get_cart() : array();
-		if ( $this->endpoint_settings_allow() && is_array( $lines ) && isset( $lines[ $key ] ) && is_array( $lines[ $key ] ) ) {
-			$payload = Hardal_Analytics_WooCommerce_Items::remove_from_cart(
-				$lines[ $key ],
-				Hardal_Analytics_WooCommerce_Items::store_currency(),
-				Hardal_Analytics_WooCommerce_Items::coupon_codes( $cart )
-			);
-			if ( null !== $payload ) {
-				$event = 'remove_from_cart';
+		if ( $cart && $key && $this->endpoint_settings_allow() ) {
+			$session = WC()->session ?? null;
+			$pending = $session ? $session->get( 'hardal_removals', array() ) : array();
+			if ( true !== ( $pending[ $key ] ?? null ) ) {
+				$payload = $this->removal_payload( $cart, $key );
+				if ( $payload ) {
+					$pending[ $key ] = true;
+				} else {
+					$payload = $pending[ $key ] ?? null;
+					unset( $pending[ $key ] );
+				}
+				if ( $session ) {
+					$session->set( 'hardal_removals', $pending );
+				}
 			}
 		}
-		$this->send_event( $event, $payload );
+		$this->send_event( $payload ? 'remove_from_cart' : null, $payload );
 	}
 
 	/**
@@ -524,6 +591,26 @@ class Hardal_Analytics_WooCommerce_Module implements Hardal_Analytics_Module {
 	}
 
 	/**
+	 * Minimal cart snapshot for Blocks events without line details.
+	 *
+	 * @return array
+	 */
+	private function cart_snapshot() {
+		$cart  = $this->current_cart();
+		$items = array();
+		if ( $cart && $this->endpoint_settings_allow() ) {
+			foreach ( $cart->get_cart() as $key => $line ) {
+				$items[ $key ] = array(
+					'product_id'   => $line['product_id'],
+					'variation_id' => $line['variation_id'] ?? 0,
+					'quantity'     => $line['quantity'],
+				);
+			}
+		}
+		return $items;
+	}
+
+	/**
 	 * JSON session: consented identify traits and one-time login or signup events.
 	 *
 	 * Identity is returned only to the authenticated request. It is never printed
@@ -534,7 +621,10 @@ class Hardal_Analytics_WooCommerce_Module implements Hardal_Analytics_Module {
 	 * @return void
 	 */
 	public function ajax_session() {
-		$this->request_value( 'nonce' );
+		if ( '1' === $this->request_value( 'cart_only' ) ) {
+			wp_send_json_success( array( 'cart' => $this->cart_snapshot() ) );
+			return;
+		}
 		$user_id  = function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0;
 		$events   = array();
 		$identify = null;
@@ -552,6 +642,7 @@ class Hardal_Analytics_WooCommerce_Module implements Hardal_Analytics_Module {
 			array(
 				'identify' => $identify,
 				'events'   => $events,
+				'cart'     => $this->cart_snapshot(),
 			)
 		);
 	}

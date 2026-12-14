@@ -4,7 +4,7 @@
  * Queues view_item, add_to_cart, begin_checkout, and purchase, then calls
  * hrd.track after tracker.js is ready. The file is the same for every visitor.
  * Payloads come from uncached wc-ajax responses, button data attributes, or
- * WooCommerce block events. Consent stays in consent-bridge.js.
+ * cart snapshots after WooCommerce block events. Consent stays in consent-bridge.js.
  */
 (function (root, factory) {
 	'use strict';
@@ -184,60 +184,6 @@
 	}
 
 	/**
-	 * @param {Object} detail wc-blocks_added_to_cart detail.
-	 * @return {Object|null}
-	 */
-	function payloadFromBlockDetail(detail) {
-		if (!detail || typeof detail !== 'object') {
-			return null;
-		}
-		if (detail.payload && detail.eventName) {
-			return detail.payload;
-		}
-		var product = detail.product || {};
-		var quantity = parseInt(detail.quantity || product.quantity || 1, 10);
-		if (!quantity || quantity < 1) {
-			quantity = 1;
-		}
-		var price = 0;
-		var currency = product.currency || '';
-		if (product.prices && product.prices.price !== undefined) {
-			var minor = parseInt(product.prices.currency_minor_unit, 10);
-			if (isNaN(minor)) {
-				minor = 2;
-			}
-			price = money(parseFloat(product.prices.price) / Math.pow(10, minor));
-			currency = product.prices.currency_code || currency;
-		} else if (product.price !== undefined) {
-			price = money(product.price);
-		}
-		var itemId = product.sku ? String(product.sku) : (product.id !== undefined ? String(product.id) : '');
-		if (!itemId && product.item_id) {
-			itemId = String(product.item_id);
-		}
-		if (!itemId) {
-			return null;
-		}
-		var item = {
-			item_id: itemId,
-			item_name: product.name || product.item_name || '',
-			price: price,
-			quantity: quantity
-		};
-		if (product.item_category) {
-			item.item_category = product.item_category;
-		}
-		if (product.item_brand) {
-			item.item_brand = product.item_brand;
-		}
-		return {
-			currency: currency,
-			value: money(price * quantity),
-			items: [item]
-		};
-	}
-
-	/**
 	 * @param {Object} queue
 	 * @param {Element|Object} button
 	 * @param {number|string=} quantity
@@ -248,20 +194,6 @@
 		if (payload) {
 			queue.enqueue('add_to_cart', payload);
 		}
-	}
-
-	/**
-	 * @param {Object} queue
-	 * @param {Object} detail
-	 * @return {void}
-	 */
-	function onBlockAddedToCart(queue, detail) {
-		var payload = payloadFromBlockDetail(detail);
-		if (!payload) {
-			return;
-		}
-		var name = detail && detail.eventName ? detail.eventName : 'add_to_cart';
-		queue.enqueue(name, payload);
 	}
 
 	/**
@@ -296,7 +228,7 @@
 	function homeUrl(doc) {
 		var link = doc.querySelector && doc.querySelector('link[rel="https://api.w.org/"]');
 		if (link && link.href) {
-			return link.href.replace(/\/wp-json\/?$/, '/');
+			return link.href.split(/[?#]/)[0].replace(/\/index\.php$/, '/').replace(/\/wp-json\/?$/, '/');
 		}
 		if (typeof window !== 'undefined' && window.location) {
 			return window.location.origin + '/';
@@ -517,8 +449,72 @@
 
 		var commerceEnabled = attr(doc.currentScript, 'data-hardal-commerce') !== 'off';
 
+		settings.homeUrl = settings.homeUrl || attr(doc.currentScript, 'data-hardal-home') || homeUrl(doc);
+		var fetchImpl = settings.fetch || (win.fetch && win.fetch.bind(win));
+		var cart = null;
+		var snapshots = Promise.resolve();
+		var pending = null;
+
+		function compareCart(data, changes) {
+			if (!data || !data.cart) {
+				return;
+			}
+			var before = cart;
+			cart = data.cart;
+			if (!before) {
+				return;
+			}
+			Object.keys(cart).forEach(function (key) {
+				var line = cart[key];
+				var delta = line.quantity - (before[key] ? before[key].quantity : 0);
+				if (delta <= 0) {
+					return;
+				}
+				if (settings.removed) {
+					delete settings.removed[key];
+				}
+				if (changes.add && !changes.classic) {
+					requestEvent(fetchImpl, wcAjaxUrl(settings.homeUrl, 'hardal_analytics_add_to_cart', {
+						product_id: line.product_id,
+						variation_id: line.variation_id || undefined,
+						quantity: delta
+					}), queue);
+				}
+			});
+			if (changes.remove) {
+				Object.keys(before).forEach(function (key) {
+					if (!cart[key]) {
+						onRemoveFromCart(win, doc, queue, key, settings);
+					}
+				});
+			}
+		}
+
+		// The jQuery bridge dispatches synchronously in either listener order.
+		// Group those notifications, then read snapshots in request order.
+		function refreshCart(change) {
+			if (!pending) {
+				pending = {};
+				Promise.resolve().then(function () {
+					var changes = pending;
+					pending = null;
+					snapshots = snapshots.then(function () {
+						var url = wcAjaxUrl(settings.homeUrl, 'hardal_analytics_session', { cart_only: 1 });
+						return requestJson(fetchImpl, url, function (data) {
+							compareCart(data, changes);
+						});
+					});
+				});
+			}
+			pending[change] = true;
+		}
+
 		function jqueryAdded(event, fragments, cartHash, button) {
-			onAddedToCart(queue, button);
+			var payload = payloadFromButton(button);
+			if (payload) {
+				queue.enqueue('add_to_cart', payload);
+				refreshCart('classic');
+			}
 		}
 
 		if (commerceEnabled && win.jQuery && win.jQuery.fn) {
@@ -545,20 +541,11 @@
 					node = node.parentNode;
 				}
 			});
-			doc.addEventListener('wc-blocks_added_to_cart', function (event) {
-				onBlockAddedToCart(queue, event && event.detail);
+			doc.addEventListener('wc-blocks_added_to_cart', function () {
+				refreshCart('add');
 			});
-			doc.addEventListener('wc-blocks_removed_from_cart', function (event) {
-				var detail = event && event.detail;
-				var key = detail && (detail.cartItemKey || detail.cart_item_key);
-				if (key) {
-					onRemoveFromCart(win, doc, queue, key, settings);
-				} else if (detail) {
-					var removed = payloadFromBlockDetail(detail);
-					if (removed) {
-						queue.enqueue('remove_from_cart', removed);
-					}
-				}
+			doc.addEventListener('wc-blocks_removed_from_cart', function () {
+				refreshCart('remove');
 			});
 		}
 		if (doc.addEventListener) {
@@ -582,7 +569,9 @@
 			if (commerceEnabled) {
 				collectPage(doc, win, queue, settings);
 			}
-			loadSession(win, doc, queue, settings, commerceEnabled);
+			snapshots = loadSession(win, doc, queue, settings, commerceEnabled, function (initial) {
+				cart = initial;
+			});
 		}
 
 		return {
@@ -590,11 +579,6 @@
 			onAddedToCart: function (button, quantity) {
 				if (commerceEnabled) {
 					onAddedToCart(queue, button, quantity);
-				}
-			},
-			onBlockAddedToCart: function (detail) {
-				if (commerceEnabled) {
-					onBlockAddedToCart(queue, detail);
 				}
 			},
 			maybeIdentify: function () {
@@ -648,13 +632,18 @@
 		}
 	}
 
-	function loadSession(win, doc, queue, options, commerceEnabled) {
+	function loadSession(win, doc, queue, options, commerceEnabled, setCart) {
 		var settings = options || {};
 		var fetchImpl = settings.fetch || (win && win.fetch ? win.fetch.bind(win) : null);
 		var home = settings.homeUrl || homeUrl(doc);
-		requestJson(fetchImpl, wcAjaxUrl(home, 'hardal_analytics_session', {}), function (data) {
+		var admin = attr(doc.currentScript, 'data-hardal-admin-ajax');
+		var url = admin ? admin + '?action=hardal_analytics_session' : wcAjaxUrl(home, 'hardal_analytics_session', {});
+		return requestJson(fetchImpl, url, function (data) {
 			if (!data) {
 				return;
+			}
+			if (commerceEnabled && data.cart) {
+				setCart(data.cart);
 			}
 			if (commerceEnabled && data.events && data.events.length) {
 				for (var i = 0; i < data.events.length; i++) {
@@ -671,9 +660,9 @@
 
 	function requestJson(fetchImpl, url, done) {
 		if (typeof fetchImpl !== 'function') {
-			return;
+			return Promise.resolve();
 		}
-		fetchImpl(url).then(function (response) {
+		return fetchImpl(url).then(function (response) {
 			return response && response.json ? response.json() : response;
 		}).then(function (body) {
 			done(body && body.data ? body.data : body);
@@ -846,9 +835,7 @@
 	return {
 		createQueue: createQueue,
 		payloadFromButton: payloadFromButton,
-		payloadFromBlockDetail: payloadFromBlockDetail,
 		onAddedToCart: onAddedToCart,
-		onBlockAddedToCart: onBlockAddedToCart,
 		orderFromLocation: orderFromLocation,
 		wcAjaxUrl: wcAjaxUrl,
 		consentGranted: consentGranted,
