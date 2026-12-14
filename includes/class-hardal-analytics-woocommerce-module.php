@@ -622,6 +622,17 @@ class Hardal_Analytics_WooCommerce_Module implements Hardal_Analytics_Module {
 	 *
 	 * @return bool
 	 */
+	private function endpoint_settings_allow() {
+		if ( ! class_exists( 'WooCommerce' ) ) {
+			return false;
+		}
+		$settings = Hardal_Analytics_Settings::get();
+		$enabled  = array_key_exists( 'woocommerce_enabled', $settings )
+			? Hardal_Analytics_Validator::to_bool( $settings['woocommerce_enabled'] )
+			: true;
+		return $enabled && null !== Hardal_Analytics_Validator::resolve( $settings );
+	}
+
 	/**
 	 * Send a cart-shaped event.
 	 *
@@ -821,18 +832,6 @@ class Hardal_Analytics_WooCommerce_Module implements Hardal_Analytics_Module {
 			return '';
 		}
 		return trim( (string) $value );
-	}
-
-	/**
-	 * Settings allow ecommerce collection, ignoring the AJAX request flag.
-		if ( ! class_exists( 'WooCommerce' ) ) {
-			return false;
-		}
-		$settings = Hardal_Analytics_Settings::get();
-		$enabled  = array_key_exists( 'woocommerce_enabled', $settings )
-			? Hardal_Analytics_Validator::to_bool( $settings['woocommerce_enabled'] )
-			: true;
-		return $enabled && null !== Hardal_Analytics_Validator::resolve( $settings );
 	}
 
 	/**

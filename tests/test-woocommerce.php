@@ -474,6 +474,7 @@ hardal_test(
 		$source = file_get_contents( HARDAL_ANALYTICS_PATH . 'includes/class-hardal-analytics-woocommerce-module.php' );
 		hardal_assert_contains( 'before_woocommerce_init', $source );
 		hardal_assert_contains( 'hardal_analytics_register_modules', $source );
+		hardal_assert_contains( 'function endpoint_settings_allow', $source );
 		hardal_assert_not_contains( 'hrd.consent(', file_get_contents( HARDAL_ANALYTICS_PATH . 'assets/js/woocommerce-events.js' ) );
 
 		add_action( 'hardal_analytics_register_modules', array( 'Hardal_Analytics_WooCommerce_Module', 'register_with_plugin' ) );
