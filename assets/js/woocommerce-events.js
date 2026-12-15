@@ -56,7 +56,10 @@
 				} catch (err) {
 					return false;
 				}
-				queue.shift();
+				// Ask the tracker to flush only after it has accepted this click.
+				if (queue.shift().navigating) {
+					win.dispatchEvent(new Event('pagehide'));
+				}
 			}
 			return true;
 		}
@@ -79,14 +82,18 @@
 			}
 		}
 
-		function enqueue(name, payload) {
+		function enqueue(name, payload, navigating) {
 			if (!name || !payload) {
 				return;
 			}
 			if (queue.length >= 100) {
 				queue.shift();
 			}
-			queue.push({ name: name, payload: payload });
+			var entry = { name: name, payload: payload };
+			if (navigating) {
+				entry.navigating = true;
+			}
+			queue.push(entry);
 			pump();
 		}
 
@@ -796,6 +803,7 @@
 		var watchingBlocks = false;
 		var cartSignature;
 		var gateway;
+		var blockPaymentName = 'radio-control-wc-payment-method-options';
 		var needsPayment;
 		var rates = {};
 
@@ -845,8 +853,8 @@
 				return;
 			}
 			var shipping = name.match(/^shipping_method(?:\[(\d+)\])?$/);
-			if (name === 'payment_method' || name === 'radio-control-wc-payment-method-options') {
-				send('payment_type', target.value);
+			if (name === 'payment_method' || name === blockPaymentName) {
+				send('payment_type', choiceLabel(target, true), 'payment_type', target.value);
 			} else if (shipping) {
 				send('shipping_tier', choiceLabel(target), 'package:' + (shipping[1] || '0'), target.value);
 			}
@@ -894,7 +902,15 @@
 			if (payment && payment.getActivePaymentMethod) {
 				var method = payment.getActivePaymentMethod();
 				if (submitting || (gateway !== undefined && gateway !== method)) {
-					send('payment_type', method);
+					var inputs = doc.querySelectorAll('input[name="' + blockPaymentName + '"]');
+					var title = method;
+					for (var i = 0; i < inputs.length; i++) {
+						if (inputs[i].value === method) {
+							title = choiceLabel(inputs[i], true);
+							break;
+						}
+					}
+					send('payment_type', title, 'payment_type', method);
 				}
 				gateway = method;
 			}
@@ -979,11 +995,25 @@
 			send({ lead_id: response.submission_id || response.posted_data_id, lead_source: 'Contact Form 7' }, detail.contactFormId);
 		});
 		doc.addEventListener('wpformsAjaxSubmitSuccess', wpforms, true);
-		if (win.jQuery && win.jQuery.fn) {
+		var bound = false;
+		function bindJQuery() {
+			if (bound || !win.jQuery || !win.jQuery.fn) {
+				return;
+			}
+			bound = true;
 			win.jQuery(doc).on('wpformsAjaxSubmitSuccess', wpforms);
 			win.jQuery(doc).on('gform_confirmation_loaded', function (event, formId) {
 				send({ lead_source: 'Gravity Forms' }, formId);
 			});
+		}
+		bindJQuery();
+		if (!bound) {
+			doc.addEventListener('DOMContentLoaded', bindJQuery);
+			// Capture late script loads too, including deferred form bundles.
+			doc.addEventListener('load', bindJQuery, true);
+			if (win.addEventListener) {
+				win.addEventListener('load', bindJQuery);
+			}
 		}
 	}
 
@@ -1017,7 +1047,26 @@
 			var node = event.target;
 			while (node && node !== doc) {
 				if (attr(node, 'data-hardal-promotion-id')) {
-					queue.enqueue('select_promotion', promotion(node));
+					var link = event.target;
+					while (link && link !== doc && link.tagName !== 'A') {
+						link = link.parentNode;
+					}
+					var navigating = false;
+					if (link && link.href && !event.defaultPrevented && !event.ctrlKey && !event.metaKey &&
+						!event.shiftKey && !event.altKey && !event.button && !(link.hasAttribute && link.hasAttribute('download'))) {
+						var base = doc.querySelector('base[target]');
+						var target = link.target || (base && base.target);
+						if (!target || target.toLowerCase() === '_self') {
+							try {
+								var url = new URL(link.href, win.location.href);
+								navigating = /^https?:$/.test(url.protocol) &&
+									(url.origin !== win.location.origin || url.pathname !== win.location.pathname || url.search !== win.location.search);
+							} catch (err) {
+								// An invalid link still counts as a promotion click.
+							}
+						}
+					}
+					queue.enqueue('select_promotion', promotion(node), navigating);
 					break;
 				}
 				node = node.parentNode;
@@ -1031,16 +1080,19 @@
 		});
 	}
 
-	function choiceLabel(target) {
+	function choiceLabel(target, payment) {
 		var label = target.labels && target.labels[0];
 		// Hidden single rates have a sibling label but no associated labels.
 		if (!label && target.nextElementSibling && target.nextElementSibling.tagName === 'LABEL') {
 			label = target.nextElementSibling;
 		}
-		if (label && label.textContent) {
+		if (payment && label && label.querySelector) {
+			label = label.querySelector('.wc-block-components-radio-control__label') || label;
+		}
+		if (label && label.textContent && label.textContent.trim()) {
 			// WooCommerce appends the price and tax after the title's text node.
 			var first = label.firstChild;
-			var title = first && first.nodeType === 3 ? first.textContent : label.textContent;
+			var title = first && first.nodeType === 3 && (!payment || first.textContent.trim()) ? first.textContent : label.textContent;
 			return title.trim().replace(/\s*:$/, '');
 		}
 		return attr(target, 'aria-label') || target.value || '';

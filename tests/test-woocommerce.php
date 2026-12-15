@@ -645,7 +645,7 @@ function WC() {
 }
 
 function wp_unslash( $value ) {
-	return stripslashes( $value );
+	return is_array( $value ) ? array_map( 'wp_unslash', $value ) : stripslashes( $value );
 }
 
 function get_woocommerce_currency() {

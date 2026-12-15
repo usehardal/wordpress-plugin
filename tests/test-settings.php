@@ -132,7 +132,7 @@ hardal_test(
 		hardal_assert_contains( 'Source ID is required.', $empty );
 		hardal_assert_contains( 'name="option_page"', $empty );
 		hardal_assert_contains( 'name="_wpnonce" value="test-hardal_analytics-options"', $empty );
-		hardal_assert_contains( 'action="' . esc_url( admin_url( 'options.php' ) ) . '" method="post"', $empty );
+		hardal_assert_contains( 'action="' . esc_url( admin_url( 'options-general.php?page=hardal-analytics' ) ) . '" method="post"', $empty );
 		hardal_assert_contains( 'hardal_analytics', $empty );
 		hardal_assert_contains( 'role="switch"', $empty );
 		hardal_assert_contains( 'usehardal.com/legal/privacy', $empty );
@@ -172,6 +172,8 @@ hardal_test(
 		Hardal_Analytics_Settings::enqueue_admin_assets( 'settings_page_hardal-analytics' );
 		hardal_assert_same( 'hardal-analytics-admin', $GLOBALS['hardal_test']['styles'][0]['handle'] );
 		hardal_assert_contains( 'assets/css/admin.css', $GLOBALS['hardal_test']['styles'][0]['src'] );
+		$css = file_get_contents( HARDAL_ANALYTICS_PATH . 'assets/css/admin.css' );
+		hardal_assert_same( 1, preg_match( '/#hardal-analytics-tracking-domain\s*\{[^}]*width:\s*100%/', $css ) );
 	}
 );
 
@@ -220,5 +222,136 @@ hardal_test(
 			hardal_assert_contains( 'UUID', $html );
 		}
 		hardal_assert_same( array( 'error', 'error' ), array_column( $GLOBALS['hardal_test']['errors'], 'type' ) );
+	}
+);
+
+function get_settings_errors( $setting ) {
+	return array_filter( $GLOBALS['hardal_test']['errors'], static function ( $error ) use ( $setting ) {
+		return $error['setting'] === $setting;
+	} );
+}
+
+function has_filter( $hook ) {
+	return in_array( $hook, array_column( $GLOBALS['hardal_test']['filters'], 'hook' ), true );
+}
+
+hardal_test(
+	'custom settings permissions stay with options.php and cannot be bypassed by direct POST',
+	static function () {
+		Hardal_Analytics_Settings::register();
+		add_filter( 'option_page_capability_hardal_analytics', '__return_true' );
+		$_POST[ Hardal_Analytics_Settings::OPTION ] = hardal_test_submission();
+		$_POST['_wpnonce'] = wp_create_nonce( 'hardal_analytics-options' );
+		ob_start();
+		Hardal_Analytics_Settings::render_page();
+		$html = ob_get_clean();
+		hardal_assert_contains( 'action="' . esc_url( admin_url( 'options.php' ) ) . '" method="post"', $html );
+		hardal_assert_same( array(), $GLOBALS['hardal_test']['options'] );
+	}
+);
+
+function check_admin_referer( $action ) {
+	if ( ! wp_verify_nonce( $_POST['_wpnonce'] ?? '', $action ) ) {
+		wp_die( 'Invalid nonce' );
+	}
+}
+
+function sanitize_option( $name, $value ) {
+	$setting = $GLOBALS['hardal_test']['settings'][0];
+	hardal_assert_same( $setting['name'], $name );
+	return call_user_func( $setting['args']['sanitize_callback'], $value );
+}
+
+function update_option( $name, $value ) {
+	hardal_test_set_option( sanitize_option( $name, $value ) );
+}
+
+hardal_test(
+	'failed save shows escaped fields once without persisting a draft or activating identify',
+	static function () {
+		Hardal_Analytics_Settings::register();
+		$input = hardal_test_submission();
+		$input['tracking_domain'] = 'ftp://invalid.example.com';
+		$input['source_id'] = 'bad" autofocus="yes';
+		$_POST[ Hardal_Analytics_Settings::OPTION ] = array_map( 'addslashes', $input );
+		$_POST['_wpnonce'] = wp_create_nonce( 'hardal_analytics-options' );
+		ob_start();
+		Hardal_Analytics_Settings::render_page();
+		$html = ob_get_clean();
+		hardal_assert_same( array( 'hardal_analytics_domain', 'hardal_analytics_source' ), array_column( $GLOBALS['hardal_test']['errors'], 'code' ) );
+		hardal_assert_same( null, Hardal_Analytics_Validator::resolve( Hardal_Analytics_Settings::get() ) );
+		hardal_assert_false( Hardal_Analytics_Settings::get()['identify_enabled'] );
+		hardal_assert_same( 1, substr_count( $html, 'settings-errors' ) );
+		hardal_assert_not_contains( ' autofocus="yes', $html );
+		hardal_assert_contains( $input['tenant_id'], $html );
+		hardal_assert_contains( esc_attr( $input['source_id'] ), $html );
+		hardal_assert_contains( $input['tracking_domain'], $html );
+		hardal_assert_not_contains( 'is required.', $html );
+		hardal_assert_same( array(), $GLOBALS['hardal_test']['transients'] ?? array() );
+		$_POST = array();
+		ob_start();
+		Hardal_Analytics_Settings::render_page();
+		$html = ob_get_clean();
+		hardal_assert_not_contains( $input['tenant_id'], $html );
+		hardal_assert_not_contains( 'settings-errors', $html );
+	}
+);
+
+hardal_test(
+	'same-page save requires a nonce and uses the registered validator',
+	static function () {
+		Hardal_Analytics_Settings::register();
+		$input = hardal_test_submission();
+		$input['tracking_domain'] = 'analytics.example.com';
+		$_POST[ Hardal_Analytics_Settings::OPTION ] = $input;
+		try {
+			Hardal_Analytics_Settings::render_page();
+			throw new RuntimeException( 'Accepted missing nonce' );
+		} catch ( Hardal_Test_Exit $e ) {
+			hardal_assert_same( array(), $GLOBALS['hardal_test']['options'] );
+		}
+		$_POST['_wpnonce'] = wp_create_nonce( 'hardal_analytics-options' );
+		ob_start();
+		Hardal_Analytics_Settings::render_page();
+		$html = ob_get_clean();
+		hardal_assert_same( 'https://analytics.example.com', Hardal_Analytics_Settings::get()['tracking_domain'] );
+		hardal_assert_same( 1, substr_count( $html, 'settings-errors' ) );
+		hardal_assert_same( array( 'hardal_analytics_domain_normalized' ), array_column( $GLOBALS['hardal_test']['errors'], 'code' ) );
+	}
+);
+
+hardal_test(
+	'bare host reaches validation and only one normalization notice is registered',
+	static function () {
+		$input = hardal_test_submission();
+		$input['tracking_domain'] = 'analytics.example.com';
+		$clean = Hardal_Analytics_Settings::sanitize( Hardal_Analytics_Settings::sanitize( $input ) );
+		hardal_assert_same( 'https://analytics.example.com', $clean['tracking_domain'] );
+		hardal_assert_same( array( 'hardal_analytics_domain_normalized' ), array_column( $GLOBALS['hardal_test']['errors'], 'code' ) );
+		ob_start();
+		Hardal_Analytics_Settings::field_tracking_domain();
+		Hardal_Analytics_Settings::field_identify_enabled();
+		$html = ob_get_clean();
+		hardal_assert_contains( 'type="text" inputmode="url"', $html );
+		hardal_assert_contains( 'aria-describedby="hardal-analytics-tracking-domain-description"', $html );
+		hardal_assert_contains( 'email, first name, last name, phone, city, state, postcode', $html );
+	}
+);
+
+hardal_test(
+	'failed saves never echo URL credentials or query values',
+	static function () {
+		Hardal_Analytics_Settings::register();
+		$_POST['_wpnonce'] = wp_create_nonce( 'hardal_analytics-options' );
+		foreach ( array( 'user:private@example.com', 'example.com?token=private' ) as $address ) {
+			$input = hardal_test_submission();
+			$input['tracking_domain'] = $address;
+			$_POST[ Hardal_Analytics_Settings::OPTION ] = $input;
+			ob_start();
+			Hardal_Analytics_Settings::render_page();
+			$html = ob_get_clean();
+			hardal_assert_not_contains( 'private', $html );
+			hardal_assert_contains( $input['source_id'], $html );
+		}
 	}
 );

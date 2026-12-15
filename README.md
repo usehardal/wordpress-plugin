@@ -30,7 +30,7 @@ Deactivating the plugin stops the tag and keeps settings. Deleting it runs `unin
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| Tracking domain | empty, required | HTTPS origin only, such as `https://analytics.example.com`. `http://`, a trailing slash, and a path are saved as `https://host[:port]`. Other schemes, invalid hosts, userinfo, query strings, and fragments are rejected. |
+| Tracking domain | empty, required | HTTPS origin only, such as `https://analytics.example.com`. A bare host, `http://`, a trailing slash, and a path are saved as `https://host[:port]`. Other schemes, invalid hosts, userinfo, query strings, and fragments are rejected. |
 | Tenant ID | empty, required | `data-tenant-id` |
 | Source ID | empty, required | `data-source-id` |
 | Auto-track | on | `data-auto-track="true"` or `"false"` |
@@ -38,7 +38,7 @@ Deactivating the plugin stops the tag and keeps settings. Deleting it runs `unin
 | Send WooCommerce events | on | Standard store events below. Sites that saved settings before this key existed stay on. |
 | Identify logged-in customers | off | Enable `hrd.identify()` for customers who grant analytics consent. |
 
-Both IDs must be UUIDs. The three destination fields are saved together. On multisite, changing the tracking domain requires both `manage_options` and `unfiltered_html`.
+Both IDs must be UUIDs. All three destination fields are saved together. If validation fails, the previous destination stays in effect. The form shows rejected values for correction in the same response without saving a draft. Addresses containing credentials, query strings or fragments are cleared. If a plugin customizes the Hardal settings permission through `option_page_capability_hardal_analytics`, WordPress handles the save and the redirect discards rejected values. On multisite, changing the tracking domain requires both `manage_options` and `unfiltered_html`.
 
 The tracker tag is printed on public pages only after the three required values are valid. It is omitted in wp-admin, the Customizer, previews, feeds, AJAX, cron, REST, XML-RPC, and the login screen.
 
@@ -64,7 +64,7 @@ The plugin queues events until `tracker.js` loads, then calls `hrd.track(name, p
 | `view_cart` | Cart page. |
 | `begin_checkout` | Classic checkout and the Checkout block. `value` is the items total after discounts, excluding shipping and tax. `coupon` is set when a coupon is applied. |
 | `add_shipping_info` | A shipping method is chosen. `shipping_tier` is the method title without price or tax. |
-| `add_payment_info` | A payment method is chosen. Includes `payment_type`. |
+| `add_payment_info` | A payment method is chosen. `payment_type` uses the payment method title when available, otherwise the gateway ID. |
 | `purchase` | Order-received page, for processing, completed, or on-hold orders. `transaction_id` is the order number. `value` excludes shipping and tax. `tax` and `shipping` are separate. `shipping_tier` and `payment_type` use the order’s shipping and payment method titles. `coupon` is included when applied. |
 | `refund` | The plugin does not send refunds. Send them through the Hardal API. |
 | `login` | Once after a customer logs in. `method` is `WordPress`. |
@@ -72,7 +72,7 @@ The plugin queues events until `tracker.js` loads, then calls `hrd.track(name, p
 
 ### Lead forms
 
-The plugin listens for Contact Form 7 (`wpcf7mailsent`), WPForms (`wpformsAjaxSubmitSuccess`) and Gravity Forms (`gform_confirmation_loaded`). WPForms and Gravity Forms need AJAX submissions. The plugin uses the form plugin's name as `lead_source` and the submission or entry ID as a string `lead_id`. It generates a fresh ID if none is available. It does not copy form fields or save leads in browser storage.
+The plugin listens for Contact Form 7 (`wpcf7mailsent`), WPForms (`wpformsAjaxSubmitSuccess`) and Gravity Forms (`gform_confirmation_loaded`). WPForms and Gravity Forms need AJAX submissions. The plugin also listens when jQuery loads later. The plugin uses the form plugin's name as `lead_source` and the submission or entry ID as a string `lead_id`. It generates a fresh ID if none is available. It does not copy form fields or save leads in browser storage.
 
 For other forms, dispatch this event once after a successful submission.
 
@@ -102,7 +102,7 @@ If Google Tag Manager or another plugin already sends these events, turn **Send 
 
 ## Consent
 
-With WP Consent API active, Hardal reads the saved `statistics` choice and listens for changes. A statistics `allow` grants analytics consent. A statistics `deny` blocks identification even if the banner also grants Hardal consent. Generic `accepted: true` never grants consent. Without a statistics choice in the event, `accepted: false` withdraws consent.
+With WP Consent API active, Hardal listens for changes to the `statistics` category. To honor a saved allow on later pages, your consent management platform (CMP) must declare a consent type (`optin` or `optout`) through WP Consent API. A live statistics `allow` event grants analytics consent. A statistics `deny` blocks identification even if the banner also grants Hardal consent. Generic `accepted: true` never grants consent. Without a statistics choice in the event, `accepted: false` withdraws consent.
 
 A banner can call `hrd.consent("granted")` or `hrd.consent("denied")` directly. Without WP Consent API, Hardal ignores WP cookies. With identification enabled, the plugin observes banner calls so a delayed tracker response cannot undo a withdrawal.
 
@@ -129,7 +129,7 @@ The plugin scripts never write cookies or local storage. They use session storag
 2. A purchase can rarely be counted twice because the tracker has no delivery receipt. WooCommerce marks the order when it serves the payload, so closing the page before delivery can also lose the event.
 3. The plugin does not send refunds. Send them through the Hardal API.
 4. Without granted consent or usable session storage, fast navigation can lose `select_item`.
-5. Promotions need marked banners. Impressions require IntersectionObserver. Wishlists need a confirmation event from the store.
+5. Promotions need marked banners. For same-tab links to another page, the plugin dispatches a synthetic `pagehide` on window after passing `select_promotion` to the tracker. This asks the tracker to flush and also runs other pagehide listeners. Fast navigation can still interrupt delivery. Impressions require IntersectionObserver. Wishlists need a confirmation event from the store.
 6. Items include only the primary category. Variation options, list position and per-item coupons are omitted.
 7. Fractional quantities count as one item priced at the total for the measured amount.
 8. The cart queue holds the latest 50 changes for five minutes. Simultaneous requests can miss or repeat a change.
