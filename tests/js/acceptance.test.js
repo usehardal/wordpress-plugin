@@ -65,7 +65,7 @@ const banner = { ...button({ 'data-hardal-promotion-id': 'summer' }), tagName: '
 
 for (const consent of ['granted', 'unknown', 'denied']) {
 	for (const delayed of [false, true]) {
-		test('promotion flushes once after track, consent=' + consent + ', delayed=' + delayed, () => {
+		test('promotion calls track once, consent=' + consent + ', delayed=' + delayed, () => {
 			const { win, doc, emit, tracked } = storefront();
 			win.location = new URL('https://example.com/');
 			win.hrd.consentStatus = () => ({ data: { consent } });
@@ -74,7 +74,7 @@ for (const consent of ['granted', 'unknown', 'denied']) {
 			if (delayed) delete win.hrd.track;
 			mount(win, doc);
 			emit('click', { target: { parentNode: banner } });
-			const expected = [['select_promotion', { promotion_id: 'summer' }], 'pagehide'];
+			const expected = [['select_promotion', { promotion_id: 'summer' }]];
 			assert.deepEqual(tracked, delayed ? [] : expected);
 			win.hrd.track = track;
 			win.hardalAnalyticsWoo.queue.flush();
@@ -84,7 +84,7 @@ for (const consent of ['granted', 'unknown', 'denied']) {
 	}
 }
 
-test('only same-tab page changes request a promotion flush', () => {
+test('promotion clicks never dispatch lifecycle events', () => {
 	const { win, doc, emit, tracked } = storefront();
 	win.location = new URL('https://example.com/');
 	const events = [];
@@ -105,6 +105,76 @@ test('only same-tab page changes request a promotion flush', () => {
 	assert.deepEqual(events, []);
 	emit('click', { target: { ...banner, href: 'https://other.example/' } });
 	emit('click', { target: { ...banner, href: '?sale' } });
-	assert.deepEqual(events, ['pagehide', 'pagehide']);
+	assert.deepEqual(events, []);
 	assert.equal(tracked.length, clicks.length + 3);
+});
+
+test('server events and account identity require no page requests or browser storage', async () => {
+	const { win, doc, requests, nonces, tracked } = storefront();
+	const ids = [];
+	doc.currentScript = button({ 'data-hardal-page': JSON.stringify({
+		identify: { userId: '42', traits: [] },
+		events: [{ event: 'login', payload: { method: 'WordPress' } }]
+	}) });
+	win.hrd.consentStatus = () => ({ data: { consent: 'granted' } });
+	win.hrd.identify = (...args) => ids.push(args);
+	mount(win, doc);
+	mount(win, doc);
+	await settle();
+	assert.deepEqual([...requests, ...nonces], []);
+	assert.deepEqual(ids, [['42', {}]]);
+	assert.deepEqual(tracked, [['login', { method: 'WordPress' }]]);
+});
+
+test('classic checkout initialization does not request another snapshot', async () => {
+	const { win, doc, emit, jquery, requests, tracked } = storefront();
+	doc.body.className = 'woocommerce-checkout';
+	mount(win, doc);
+	jquery.updated_checkout();
+	await settle();
+	assert.deepEqual(requests, []);
+	emit('change', { target: { name: 'billing_country' } });
+	jquery.updated_checkout();
+	await settle();
+	assert.equal(requests.length, 1);
+	assert.deepEqual(tracked.map(([name]) => name), ['begin_checkout']);
+});
+
+test('zero or missing IDs are omitted and only real form IDs are reported', () => {
+	const { win, doc, emit, tracked } = storefront();
+	mount(win, doc);
+	emit('wpformsAjaxSubmitSuccess', { target: { id: 'wpforms-form-123' }, detail: { entry_id: 0, form_id: '0' } });
+	emit('wpformsAjaxSubmitSuccess', { target: { id: 'wpforms-form-0' }, detail: {} });
+	emit('wpcf7mailsent', { detail: { contactFormId: 0 } });
+	emit('hardal_analytics_lead', { detail: { lead_id: ' 0 ' } });
+	assert.deepEqual(tracked.map(([, data]) => data), [
+		{ lead_source: 'WPForms', lead_id: '123' }, { lead_source: 'WPForms' },
+		{ lead_source: 'Contact Form 7' }, {}
+	]);
+});
+
+test('consent bridge never replaces tracker methods', () => {
+	const { win, doc, emit } = storefront();
+	const consent = win.hrd.consent = () => {};
+	win.wp_has_consent = () => false;
+	require('../../assets/js/consent-bridge.js').mount(win, doc);
+	emit('wp_listen_for_consent_change', { detail: { statistics: 'deny' } });
+	assert.equal(win.hrd.consent, consent);
+});
+
+test('Blocks initial cart resolution makes no plugin request', async () => {
+	const { win, doc, requests } = storefront();
+	doc.body.className = 'woocommerce-checkout';
+	const listeners = [];
+	let loading = true;
+	const cart = {
+		isResolving: () => loading,
+		getCartData: () => ({ items: loading ? [] : [{ key: 'cart-item', quantity: 1 }] })
+	};
+	win.wp = { data: { select: key => key === 'wc/store/cart' && cart, subscribe: fn => listeners.push(fn) } };
+	mount(win, doc);
+	loading = false;
+	listeners.forEach(fn => fn());
+	await settle();
+	assert.deepEqual(requests, []);
 });

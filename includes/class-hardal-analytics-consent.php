@@ -63,8 +63,8 @@ class Hardal_Analytics_Consent {
 	/**
 	 * Whether the consent bridge script should be enqueued.
 	 *
-	 * Identification also needs the bridge to distinguish native withdrawals
-	 * from late tracker responses when WP Consent API is absent.
+	 * Identification also checks the tracker's own consent status when the
+	 * WP Consent API is absent.
 	 *
 	 * @since 1.0.0
 	 *

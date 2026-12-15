@@ -68,32 +68,7 @@
 		var source;
 		var lastCookie = null;
 		var eventDenied = false;
-		var nativeConsent;
-		var observer;
 		var waiting = false;
-		var tag;
-
-		// The cached tag has no src. Set the choice before the first page view.
-		function activate() {
-			if (settings.nativeOnly) {
-				return;
-			}
-			var doc = settings.document;
-			tag = tag || (doc && doc.querySelector && doc.querySelector('script[data-hardal-src]'));
-			if (!tag) {
-				return;
-			}
-			if (choice) {
-				tag.setAttribute('data-consent', choice);
-			} else {
-				tag.removeAttribute('data-consent');
-			}
-			var src = tag.getAttribute('data-hardal-src');
-			if (src) {
-				tag.removeAttribute('data-hardal-src');
-				tag.setAttribute('src', src);
-			}
-		}
 
 		function status() {
 			var tracker = win.hrd;
@@ -110,7 +85,6 @@
 			choice = next;
 			source = origin;
 			pending = false;
-			activate();
 		}
 
 		function watch(result, sent) {
@@ -149,49 +123,7 @@
 			}
 		}
 
-		// A grant and withdrawal can both happen between two status checks.
-		function observeTracker() {
-			var tracker = win.hrd;
-			if (!tracker || typeof tracker.consent !== 'function' || tracker.consent === observer) {
-				return;
-			}
-			// Only accept pre-existing native consent on first attachment.
-			if (settings.nativeOnly && !nativeConsent && status() === 'granted') {
-				remember('granted', 'native');
-			}
-			var original = tracker.consent;
-			nativeConsent = original;
-			observer = function (value) {
-				var next = value === 'granted' ? 'granted' : 'denied';
-				snapshotCookie();
-				if (next === 'granted' && (eventDenied || lastCookie === 'denied')) {
-					decide('denied');
-					return Promise.resolve({
-						success: false,
-						error: { code: 'CONSENT_REQUIRED', message: 'Statistics consent denied' },
-						timestamp: new Date().toISOString(),
-						path: (tracker.consentStatus && tracker.consentStatus().path) || '/collect/'
-					});
-				}
-				if (next === 'denied') {
-					remember(next, 'native');
-				}
-				var result = original.apply(this, arguments);
-				if (next === 'granted') {
-					remember(next, 'native');
-				}
-				return watch(result, next);
-			};
-			try {
-				tracker.consent = observer;
-			} catch (err) {
-				// Read-only trackers still support status checks and WP decisions.
-				observer = original;
-			}
-		}
-
 		function flush(staleDenial) {
-			observeTracker();
 			if (!choice) {
 				return true;
 			}
@@ -208,7 +140,7 @@
 					return true;
 				}
 				if (current !== choice) {
-					watch(nativeConsent.call(win.hrd, choice), choice);
+					watch(win.hrd.consent(choice), choice);
 				}
 				pending = false;
 			} catch (err) {
@@ -221,13 +153,6 @@
 		}
 
 		function decide(next, origin) {
-			// A matching WP grant does not replace an independent Hardal grant.
-			if (next === 'granted' && choice === 'granted' && source === 'native') {
-				if (origin === 'saved') {
-					return;
-				}
-				origin = 'native';
-			}
 			remember(next, origin);
 			pending = true;
 			if (!flush() && !waiting) {
@@ -240,12 +165,11 @@
 		function forgetCookieGrant() {
 			if (source === 'saved' || source === 'changed') {
 				lastCookie = null;
-				remember(null);
+				remember(null, 'expired');
 			}
 		}
 
 		function syncFromWp() {
-			observeTracker();
 			if (settings.nativeOnly) {
 				return false;
 			}
@@ -299,17 +223,19 @@
 					return false;
 				}
 				var current = status();
+				if (settings.nativeOnly) {
+					return current === 'granted';
+				}
 				if (current === 'denied' && choice !== 'denied' && !pending) {
 					remember('denied', 'native');
 				}
-				return !pending && choice === 'granted' && current === 'granted';
+				return !pending && current === 'granted' && (choice === 'granted' || (!choice && !source));
 			} catch (err) {
 				return false;
 			}
 		}
 
-		observeTracker();
-		return { granted: granted, syncFromWp: syncFromWp, onChange: onChange, flush: flush, activate: activate };
+		return { granted: granted, syncFromWp: syncFromWp, onChange: onChange, flush: flush };
 	}
 
 	function mount(win, doc, options) {
@@ -348,16 +274,12 @@
 				sync();
 			}
 		});
-		doc.addEventListener('DOMContentLoaded', function () {
-			sync();
-			bridge.activate();
-		});
+		doc.addEventListener('DOMContentLoaded', sync);
 		if (win.addEventListener) {
 			win.addEventListener('focus', sync);
 			win.addEventListener('pageshow', sync);
 		}
 		sync();
-		bridge.activate();
 		if (!resolved) {
 			poll(timers, sync, settings.maxApiAttempts || 100);
 		}

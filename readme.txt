@@ -30,13 +30,9 @@ Auto-track and SPA tracking map to `data-auto-track` and `data-spa`. Both defaul
 
 With WP Consent API active, Hardal listens for changes to the `statistics` category. To honor a saved allow on later pages, your consent management platform (CMP) must declare a consent type (`optin` or `optout`) through WP Consent API. A live statistics `allow` event grants analytics consent. A statistics `deny` blocks identification even if the banner also grants Hardal consent. Generic `accepted: true` never grants consent. Without a statistics choice in the event, `accepted: false` withdraws consent.
 
-A banner can call `hrd.consent("granted")` or `hrd.consent("denied")` directly. Without WP Consent API, Hardal ignores WP cookies. With identification enabled, the plugin observes banner calls so a delayed tracker response cannot undo a withdrawal.
+The plugin forwards WP choices to `hrd.consent("granted")` or `hrd.consent("denied")` when the async tracker is ready. The tracker can send its automatic page view before that call. Without a recorded choice the bridge sends no default, including on opt-out sites. A banner can call Hardal directly. The plugin never wraps tracker methods, so the tracker handles the timing of direct banner calls. A WP denial still blocks plugin identification.
 
-Until the visitor makes a choice, consent stays `"unknown"` and anonymous events continue. This also applies on opt-out sites. After a withdrawal, identification requires a new explicit grant. With WP Consent API active, identification waits until the plugin can check the WP decision. If the statistics cookie disappears or becomes unreadable, it can no longer authorize identification.
-
-The plugin applies saved WP choices in the browser before starting the tracker when the API is ready. Cached HTML contains no visitor decision. Clear the page and script caches after upgrading or changing the identification setting.
-
-The plugin scripts never write cookies or local storage. They use session storage only after a grant, for a same-tab product selection. Events can still be measured without identification. Up to 100 pending events wait in memory for the tracker.
+The plugin writes no cookies, local storage or session storage. Up to 100 events wait in memory for the tracker.
 
 = Already using a theme snippet? =
 
@@ -50,7 +46,7 @@ Lead tracking works on every public page with the tracker, even when WooCommerce
 * `view_item` on a single product page. `value` is the product price excluding tax and shipping.
 * `add_to_cart` from the product form (simple, variable, and grouped products), shop and category AJAX buttons, and WooCommerce Add to Cart blocks.
 * `view_item_list` for WooCommerce product grids on any page, including shortcodes, archives, search results and interactive Product Collection updates.
-* `select_item` when a shopper clicks a product. With consent, the matching product page replays the selection within five minutes. Otherwise the plugin tries to send it on click.
+* `select_item` when a shopper clicks a product. The plugin sends the selection on click using the displayed list data.
 * `view_promotion` and `select_promotion` for banners marked with `data-hardal-promotion-id`.
 * `add_to_wishlist` when the wishlist integration dispatches `hardal_analytics_added_to_wishlist` with the product ID after a successful add.
 * `search` on search results, with `search_term`.
@@ -65,23 +61,29 @@ Lead tracking works on every public page with the tracker, even when WooCommerce
 
 = Lead forms =
 
-The plugin listens for Contact Form 7 (`wpcf7mailsent`), WPForms (`wpformsAjaxSubmitSuccess`) and Gravity Forms (`gform_confirmation_loaded`). WPForms and Gravity Forms need AJAX submissions. The plugin also listens when jQuery loads later. The plugin uses the form plugin's name as `lead_source` and the submission or entry ID as a string `lead_id`. It generates a fresh ID if none is available. It does not copy form fields or save leads in browser storage.
+The plugin listens for Contact Form 7 (`wpcf7mailsent`), WPForms (`wpformsAjaxSubmitSuccess`) and Gravity Forms (`gform_confirmation_loaded`). WPForms and Gravity Forms need AJAX submissions. The plugin also listens when jQuery loads later. The plugin uses the form plugin's name as `lead_source`. It sends the submission or entry ID when available, otherwise the form’s own ID. A form ID can repeat across submissions. If the form supplies no usable ID, the plugin omits `lead_id`. It never copies form fields or generates IDs.
+
+In WordPress, open WPForms → All Forms and copy the shortcode next to your form. For example, in `[wpforms id="123"]`, the form ID is `123`. Use the number from your own shortcode in the page’s Shortcode block. Enable AJAX form submission in the form builder under Settings → General → Advanced. No extra tracking snippet is needed.
 
 For other forms, dispatch this event once after a successful submission.
 
 `document.dispatchEvent(new CustomEvent('hardal_analytics_lead', { detail: { lead_id: 'quote-42', value: 50, currency: 'USD', lead_source: 'Quote request' } }));`
 
-Use a unique string for `lead_id`, or omit it to generate one. The source label, numeric `value` and `currency` are optional. Include a three-letter currency code when you send a value.
+Pass a real ID from the form as `lead_id`, or omit it. The source label, numeric `value` and `currency` are optional. Include a three-letter currency code when you send a value.
 
 = WooCommerce =
 
-**Identify logged-in customers** is off by default. Enable it under Settings -> Hardal, even if it was on in a version that defaulted to on. Logged-in customers can be identified with `hrd.identify(userId, traits)` only with analytics consent through WP statistics or Hardal. On multisite, only current site members qualify and shared billing data is omitted. The traits are fetched in a separate request for that authenticated session and are not written into the page. If consent is granted later in the same visit, identify runs then.
+**Identify logged-in customers** is off by default. Enable it under Settings -> Hardal, even if it was on in a version that defaulted to on. Logged-in customers can be identified with `hrd.identify(userId, traits)` only with analytics consent through WP statistics or Hardal. On multisite, only current site members qualify and shared billing data is omitted. After login or registration that starts a WordPress session, the plugin renders the account data once on the next public page in that session within five minutes. This also works without WooCommerce. A registration can wait up to five minutes for an authenticated session. If the user signs in later, only the login qualifies. With identification enabled, traits are present in that private HTML before the browser checks consent. The plugin calls `hrd.identify` at most once if analytics consent is granted on that page, including a later grant on the same page. Other page views and cart updates never trigger identification.
 
 Each item contains only `item_id`, `item_name`, `item_brand`, `item_category`, `price` and `quantity`. The ID is the item's own non-empty SKU or the plain product or variation ID. Variations inherit the parent’s brand and primary category. Missing terms are empty strings. Prices reflect discounts and exclude tax.
 
-Hardal requires integer quantities. Fractional quantities are reported as one item priced at the total for the measured amount. The plugin stores confirmed cart changes in a separate WordPress transient for the current site and WooCommerce session. On WooCommerce 10.6 and later, quantity edits report only the units added or removed. Login and registration events belong to the new WordPress login session. The browser reads these events once within five minutes.
+Hardal requires integer quantities. Fractional quantities are reported as one item priced at the total for the measured amount. The plugin stores confirmed cart changes in a separate WordPress transient for the current site and WooCommerce session. On WooCommerce 10.6 and later, quantity edits report only the units added or removed. Login and registration events belong to the new WordPress login session. WordPress renders these events once within five minutes.
 
-The plugin reads prices, orders, carts, account details and nonces through uncached AJAX requests. It checks the order key and requires the signed-in owner for registered orders. For guest orders, the visitor must be signed out and either within ten minutes of order creation (less if WooCommerce sets a shorter window) or using the checkout session that owns the order.
+WordPress renders the initial events and product data into the page. No page-load or identity request is needed. WooCommerce AJAX still handles cart changes, checkout updates, new product collections and wishlist confirmations after interaction. Private cart changes use same-origin POST and a nonce.
+
+Exclude signed-in visitors, WooCommerce sessions, cart, checkout and order confirmation pages from shared page and CDN caches. Private HTML can include account traits, cart contents and order details. Clear page and script caches after upgrading. Keep the theme’s wp_head() and wp_footer() calls and remove any duplicate Hardal snippet.
+
+The plugin verifies the order-received route. It checks the order key and requires the signed-in owner for registered orders. For guest orders, the visitor must be signed out and either within ten minutes of order creation (less if WooCommerce sets a shorter window) or using the checkout session that owns the order.
 
 For promotions, mark the banner with data-hardal-promotion-id. You can also set data-hardal-promotion-name, data-hardal-creative-name and data-hardal-creative-slot. For wishlists, dispatch the hardal_analytics_added_to_wishlist event on document with detail.product_id after the addition succeeds.
 
@@ -96,8 +98,8 @@ Open the site in a normal browser window, then in Hardal open Engagement -> Even
 1. The tracker's automatic page URL, referrer and click data can include a WooCommerce order key or signed download links. The plugin does not rewrite URLs. A tracker fix is planned.
 2. A purchase can rarely be counted twice because the tracker has no delivery receipt. WooCommerce marks the order when it serves the payload, so closing the page before delivery can also lose the event.
 3. The plugin does not send refunds. Send them through the Hardal API.
-4. Without granted consent or usable session storage, fast navigation can lose `select_item`.
-5. Promotions need marked banners. For same-tab links to another page, the plugin dispatches a synthetic `pagehide` on window after passing `select_promotion` to the tracker. This asks the tracker to flush and also runs other pagehide listeners. Fast navigation can still interrupt delivery. Impressions require IntersectionObserver. Wishlists need a confirmation event from the store.
+4. Fast navigation can interrupt `select_item` and `select_promotion`. The plugin does not delay navigation or replay clicks.
+5. Promotions need marked banners and impressions require IntersectionObserver. Wishlists need a confirmation event from the store.
 6. Items include only the primary category. Variation options, list position and per-item coupons are omitted.
 7. Fractional quantities count as one item priced at the total for the measured amount.
 8. The cart queue holds the latest 50 changes for five minutes. Simultaneous requests can miss or repeat a change.
@@ -114,8 +116,8 @@ What is sent, and when:
 * The tracker includes the full page URL and referrer. These may include campaign parameters and WooCommerce order keys even when consent is denied. Tracked clicks may include signed download URLs.
 * Device and browser data such as user agent, viewport, and screen size, plus locale derived from the browser language and timezone.
 * Events this install is configured to collect. With auto-track on, that includes `page_view`, scroll milestones, and outbound clicks. With SPA tracking on, client-side route changes can send further page views.
-* A confirmed lead sends a lead ID and, when available, the source label, value and currency.
-* When Send WooCommerce events is on, product and list views, search terms, cart changes, checkout steps, and confirmed purchases. Purchase `value` excludes shipping and tax; `tax` and `shipping` are sent as their own numbers. When Identify logged-in customers is on and analytics consent is granted, the authenticated request can also send the customer id and non-empty name, email, phone, and address traits. Those traits are not placed in the cached page.
+* A confirmed lead sends a lead ID when provided and, when available, the source label, value and currency.
+* When Send WooCommerce events is on, product and list views, search terms, cart changes, checkout steps, and confirmed purchases. Purchase `value` excludes shipping and tax; `tax` and `shipping` are sent as their own numbers. When Identify logged-in customers is on and analytics consent is granted, the first public page after login or sign-up can also send the customer id and non-empty name, email, phone, and address traits. Never share that page through a cache.
 * When analytics consent is granted, the collection endpoint may set a first-party visitor cookie on the tracking domain and keep visitor identifiers. On withdrawal, the bridge calls `hrd.consent("denied")` so identity fields are removed and an existing identity cookie is cleared. IP addresses are used transiently by the collector for geolocation and abuse prevention.
 
 The browser tracker is omitted from wp-admin, the Customizer, previews, feeds, AJAX, cron, XML-RPC, and REST responses. Nothing is sent while the required settings are empty or invalid.
@@ -160,7 +162,7 @@ Use a banner that integrates with the WP Consent API and map its statistics cate
 
 = Can a full-page cache freeze one visitor's consent choice? =
 
-No. Every visitor receives the same HTML. Consent is applied in JavaScript after the page loads, and it updates if the visitor changes their choice without a reload.
+Consent is checked in the browser. Account, cart and order data vary by visitor, so exclude private pages and sessions from shared caches.
 
 = What do deactivation and deletion remove? =
 
@@ -171,9 +173,9 @@ Deactivation removes the tracker tag on the next request. Settings remain. Delet
 = 1.3.0 =
 * Track confirmed leads from Contact Form 7, WPForms, Gravity Forms and custom forms, with or without WooCommerce.
 * Default customer identification to off. Generic acceptance alone no longer grants analytics consent.
-* Keep consent unknown until a decision and use session storage only for consented product selections.
+* Forward statistics consent through the standard tracker API and send selections on click.
 * Send six standard item fields and include shipping and payment method titles with purchases.
-* Restrict guest purchase access and keep consent withdrawals in effect when tracker responses arrive late.
+* Restrict guest purchase access and render initial events on the server.
 * Store pending events separately from cart data, track quantity edits and product selections, and preserve collection names.
 * Refresh expired session nonces and update cached storefront scripts.
 

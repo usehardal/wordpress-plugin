@@ -140,8 +140,8 @@ hardal_test(
 		);
 
 		$tag = $plugin->filter_tracker_script_tag( 'generated', 'hardal-analytics-tracker', 'https://analytics.example.com/tracker.js' );
-		hardal_assert_contains( 'data-hardal-src="https://analytics.example.com/tracker.js"', $tag );
-		hardal_assert_not_contains( ' src=', $tag );
+		hardal_assert_contains( ' src="https://analytics.example.com/tracker.js"', $tag );
+		hardal_assert_not_contains( 'data-hardal-src=', $tag );
 		hardal_assert_not_contains( 'granted', $tag );
 		hardal_assert_not_contains( 'consent-bridge', $tag );
 	}

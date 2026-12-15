@@ -40,7 +40,20 @@ function storefront(session = {}) {
 	const nonces = [];
 	const tracked = [];
 	const doc = {
-		currentScript: button({ 'data-hardal-identify': 'on' }),
+		currentScript: {
+			getAttribute(name) {
+				if (name !== 'data-hardal-page') return '';
+				const events = [...(session.events || [])];
+				const payload = doc.checkout || { items: [{ item_id: '42' }], currency: 'USD', value: 15 };
+				if (doc.body.className === 'woocommerce-checkout') events.push({ event: 'begin_checkout', payload });
+				if (doc.body.className === 'woocommerce-cart') events.push({ event: 'view_cart', payload });
+				const products = {};
+				for (const id of doc.ids || [1, 2, 9, 12, 42, 55, 56]) {
+					products[id] = { currency: 'USD', items: [{ item_id: String(id) }] };
+				}
+				return JSON.stringify({ nonce: 'fresh', identify: session.identify, events, products });
+			}
+		},
 		body: {},
 		querySelector: selector => selector === 'link[rel="https://api.w.org/"]'
 			? { href: 'https://example.com/store/wp-json/' } : null,
