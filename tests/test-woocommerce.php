@@ -1735,3 +1735,46 @@ hardal_test(
 		hardal_assert_same( 24.0, $events[1]['payload']['value'] );
 	}
 );
+
+hardal_test(
+	'classic AJAX renders escaped cart snapshots without queuing a duplicate change',
+	static function () {
+		hardal_test_set_option( hardal_test_ready_woo_settings() );
+		$module = new Hardal_Analytics_WooCommerce_Module();
+		$module->register_hooks( new Hardal_Analytics_Plugin() );
+		$cart = new Hardal_Analytics_Test_Cart();
+		$GLOBALS['hardal_test']['woocommerce'] = (object) array( 'cart' => $cart, 'session' => new Hardal_Test_Woo_Session() );
+		$product = new Hardal_Analytics_Test_Product();
+		$product->sku = 'Tea" & <green>';
+		$cart->lines['x'] = array( 'data' => $product, 'quantity' => 3, 'line_total' => 24, 'private' => 'omit-me' );
+		$render = static function ( $hook ) {
+			ob_start();
+			do_action( $hook );
+			$html = ob_get_clean();
+			hardal_assert_not_contains( '<green>', $html );
+			hardal_assert_not_contains( 'omit-me', $html );
+			hardal_assert_same( 1, preg_match( '/data-hardal-cart="([^"]+)"/', $html, $matches ) );
+			return json_decode( html_entity_decode( $matches[1], ENT_QUOTES, 'UTF-8' ), true );
+		};
+		$state = $render( 'woocommerce_before_cart_table' );
+		hardal_assert_same( 3, $state['lines']['x']['quantity'] );
+		hardal_assert_same( 8, $state['lines']['x']['item']['price'] );
+		hardal_assert_same( $product->sku, $state['lines']['x']['item']['item_id'] );
+		$_SERVER['HTTP_X_REQUESTED_WITH'] = 'XMLHttpRequest';
+		try {
+			$_REQUEST['update_cart'] = 'Update Cart';
+			do_action( 'internal_woocommerce_cart_item_updated_from_user_request', 'x', 3, 1, $cart );
+			do_action( 'woocommerce_after_calculate_totals', $cart );
+			unset( $_REQUEST['update_cart'] );
+			$_REQUEST['remove_item'] = 'x';
+			do_action( 'woocommerce_remove_cart_item', 'x', $cart );
+			unset( $cart->lines['x'] );
+			hardal_assert_same( array(), $render( 'woocommerce_cart_is_empty' )['lines'] );
+		} finally {
+			unset( $_SERVER['HTTP_X_REQUESTED_WITH'], $_REQUEST['remove_item'], $_REQUEST['update_cart'] );
+		}
+		hardal_test_post();
+		$module->ajax_session();
+		hardal_assert_same( array(), $GLOBALS['hardal_test']['json']['events'] );
+	}
+);

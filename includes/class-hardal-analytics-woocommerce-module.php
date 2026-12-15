@@ -142,6 +142,8 @@ class Hardal_Analytics_WooCommerce_Module implements Hardal_Analytics_Module {
 
 		add_action( 'template_redirect', array( $this, 'protect_page' ) );
 		add_action( 'wp_enqueue_scripts', array( $this, 'enqueue_script' ), 20 );
+		add_action( 'woocommerce_before_cart_table', array( $this, 'render_classic_cart' ) );
+		add_action( 'woocommerce_cart_is_empty', array( $this, 'render_classic_cart' ) );
 		add_action( 'internal_woocommerce_cart_item_updated_from_user_request', array( $this, 'capture_quantity_edit' ), 10, 4 );
 		add_action( 'woocommerce_after_calculate_totals', array( $this, 'capture_deferred' ) );
 		add_action( 'woocommerce_remove_cart_item', array( $this, 'capture_removal' ), 10, 2 );
@@ -433,6 +435,31 @@ class Hardal_Analytics_WooCommerce_Module implements Hardal_Analytics_Module {
 	}
 
 	/**
+	 * Include confirmed quantities and discounted unit prices in both classic templates.
+	 */
+	public function render_classic_cart() {
+		if ( ! isset( WC()->cart ) || ! self::is_active_for_request() ) {
+			return;
+		}
+		$currency = Hardal_Analytics_WooCommerce_Items::store_currency();
+		if ( ! Hardal_Analytics_WooCommerce_Items::valid_currency( $currency ) ) {
+			return;
+		}
+		$decimals = wc_get_price_decimals();
+		$lines    = array();
+		foreach ( WC()->cart->get_cart() as $key => $line ) {
+			$unit = Hardal_Analytics_WooCommerce_Items::cart_change( $line, $currency, 1 );
+			if ( $unit ) {
+				$lines[ $key ] = array(
+					'quantity' => (float) $line['quantity'],
+					'item'     => $unit['items'][0],
+				);
+			}
+		}
+		echo '<span hidden data-hardal-cart="' . esc_attr( wp_json_encode( compact( 'currency', 'decimals', 'lines' ), JSON_HEX_AMP ) ) . '"></span>';
+	}
+
+	/**
 	 * Capture the priced line just before WooCommerce drops its product object.
 	 *
 	 * @param string $key  Cart line key.
@@ -591,6 +618,14 @@ class Hardal_Analytics_WooCommerce_Module implements Hardal_Analytics_Module {
 	 * @param int|float $delta Signed quantity change.
 	 */
 	private function record_change( array $line, $delta ) {
+		// Classic AJAX replaces the form in place. Its page script would consume
+		// a queued change in the discarded HTML or replay it on a later refresh.
+		if ( isset( $_SERVER['HTTP_X_REQUESTED_WITH'] )
+			&& 'XMLHttpRequest' === sanitize_text_field( wp_unslash( $_SERVER['HTTP_X_REQUESTED_WITH'] ) )
+			&& ! wp_is_serving_rest_request()
+			&& ( $this->request_value( 'update_cart' ) || $this->request_value( 'remove_item' ) || $this->request_value( 'undo_item' ) ) ) {
+			return;
+		}
 		$currency = Hardal_Analytics_WooCommerce_Items::store_currency();
 		if ( ! Hardal_Analytics_WooCommerce_Items::valid_currency( $currency ) ) {
 			return;

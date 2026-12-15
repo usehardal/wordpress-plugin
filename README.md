@@ -59,8 +59,8 @@ The plugin queues events until `tracker.js` loads, then calls `hrd.track(name, p
 | `view_promotion`, `select_promotion` | A marked promotion enters the viewport or is clicked. |
 | `add_to_wishlist` | A wishlist integration confirms an addition. |
 | `search` | Search results, with `search_term`. |
-| `add_to_cart` | Product form (simple, variable, and grouped), shop or category AJAX buttons, and WooCommerce blocks. |
-| `remove_from_cart` | Classic cart remove link and the Cart block. |
+| `add_to_cart` | Product form (simple, variable, and grouped), shop or category AJAX buttons, WooCommerce blocks, and quantity increases or undo in the classic cart. |
+| `remove_from_cart` | Quantity decreases and removals in the classic cart and Cart block. |
 | `view_cart` | Cart page. |
 | `begin_checkout` | Classic checkout and the Checkout block. `value` is the items total after discounts, excluding shipping and tax. `coupon` is set when a coupon is applied. |
 | `add_shipping_info` | A shipping method is chosen. `shipping_tier` is the method title without price or tax. |
@@ -96,11 +96,11 @@ Hardal requires integer quantities. A fractional line, such as 2.5 kg of coffee,
 
 The plugin recognizes the store’s order-received endpoint with pretty or plain permalinks. It checks the order key and requires the signed-in owner for registered orders. For guest orders, the visitor must be signed out and either within ten minutes of order creation (less if WooCommerce sets a shorter window) or using the checkout session that owns the order.
 
-The plugin keeps confirmed cart changes in a five-minute WordPress transient for the current site and WooCommerce session. Reading events leaves the cart session untouched. On WooCommerce 10.6 and later, cart quantity edits report only the units added or removed. Login and registration events are tied to the new WordPress login session. WordPress renders these events once within five minutes. Classic and Blocks notifications retrieve confirmed cart changes.
+Classic cart AJAX updates compare the quantities WooCommerce renders before and after each edit, removal or undo. Only the changed units are sent. The plugin keeps other confirmed cart changes in a five-minute WordPress transient for the current site and WooCommerce session. Reading events leaves the cart session untouched. On WooCommerce 10.6 and later, Cart block quantity edits report only the units added or removed. Login and registration events are tied to the new WordPress login session. WordPress renders these events once within five minutes. Classic and Blocks notifications retrieve confirmed cart changes.
 
 WordPress renders the initial events and product data into the page. No page-load or identity request is needed. WooCommerce AJAX still handles cart changes, checkout updates, new product collections and wishlist confirmations after interaction. Private cart changes use same-origin POST and a nonce.
 
-Exclude signed-in visitors, WooCommerce sessions, cart, checkout and order confirmation pages from shared page and CDN caches. Private HTML can include account traits, cart contents and order details. Clear page and script caches after upgrading. Keep the theme’s wp_head() and wp_footer() calls and remove any duplicate Hardal snippet.
+**Exclude logged-in pages from all shared and full-page caches**, including page-cache plugins, reverse proxies and CDNs. After login or sign-up, the HTML can contain customer data for identification. Also exclude WooCommerce sessions, cart, checkout and order confirmation pages. Private HTML can include account traits, cart contents and order details. Clear page and script caches after upgrading. Keep the theme’s wp_head() and wp_footer() calls and remove any duplicate Hardal snippet.
 
 If Google Tag Manager or another plugin already sends these events, turn **Send WooCommerce events** off. The tracker still loads.
 

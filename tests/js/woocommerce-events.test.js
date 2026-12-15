@@ -1399,3 +1399,42 @@ test('a statistics grant enables identify and withdrawal blocks it on later refr
 	assert.equal(status, 'denied');
 	assert.deepEqual(requests.map(url => url.options.body), ['nonce=fresh']);
 });
+
+test('classic cart tracks only confirmed edits, removal to empty and undo', () => {
+	const { win, doc, jquery, tracked } = storefront();
+	let state;
+	function render(quantity, price = 8) {
+		const lines = quantity ? { x: { quantity, item: { item_id: '42', price } } } : {};
+		state = button({ 'data-hardal-cart': JSON.stringify({ currency: 'USD', decimals: 2, lines }) });
+	}
+	render(1);
+	doc.querySelector = selector => selector === '[data-hardal-cart]' ? state : null;
+	mount(win, doc);
+	function change(quantity, url = '/cart/', data = 'cart%5Bx%5D%5Bqty%5D=' + quantity + '&update_cart=Update+Cart') {
+		let done;
+		jquery.ajaxSend({}, { done(fn) { done = fn; } }, { dataType: 'html', url, data });
+		render(quantity);
+		jquery.updated_wc_div();
+		if (done) done();
+		jquery.updated_wc_div();
+	}
+	change(3);
+	change(3);
+	change(2);
+	change(0, '/cart/?remove_item=x', null);
+	// Woo reloads on undo from empty. Only its response has the restored line.
+	let restore;
+	jquery.ajaxSend({}, { done(fn) { restore = fn; } }, { dataType: 'html', url: '/cart/?undo_item=x' });
+	doc.createElement = () => ({ set innerHTML(html) { this.content = { querySelector: () => html }; } });
+	const empty = state;
+	render(2);
+	const restored = state;
+	state = empty;
+	restore(restored);
+	change(4, '/cart/', 'cart%5Bx%5D=4'); // Passive refresh after a mini-cart change.
+	change(4.5);
+	assert.deepEqual(tracked.map(([name, p]) => [name, p.items[0].quantity, p.value]), [
+		['add_to_cart', 2, 16], ['remove_from_cart', 1, 8], ['remove_from_cart', 2, 16],
+		['add_to_cart', 2, 16], ['add_to_cart', 1, 4]
+	]);
+});

@@ -145,6 +145,68 @@
 		return home && home.indexOf('://') !== -1 ? url.href : url.pathname + url.search;
 	}
 
+	// Woo replaces the form (or the entire empty cart) in its AJAX success
+	// callback. Read both rendered states, never the editable quantity inputs.
+	function bindClassicCart(doc, win, queue) {
+		function snapshot(root) {
+			try {
+				return JSON.parse(attr(root.querySelector('[data-hardal-cart]'), 'data-hardal-cart'));
+			} catch (err) {
+				return null;
+			}
+		}
+
+		win.jQuery(doc).on('ajaxSend', function (event, xhr, request) {
+			var action = /[?&](remove_item|undo_item)=([^&#]+)/.exec(request.url);
+			if (request.dataType !== 'html' || (!action && !/(^|&)update_cart=/.test(request.data))) {
+				return;
+			}
+			var before = snapshot(doc);
+			if (!before) {
+				return;
+			}
+			// jQuery runs this after Woo's success handler, only for this request.
+			xhr.done(function (html) {
+				var after = snapshot(doc);
+				// Undo from an empty cart reloads the page instead of replacing a form.
+				if (action && action[1] === 'undo_item' && !Object.keys(before.lines).length) {
+					var template = doc.createElement('template');
+					template.innerHTML = html;
+					after = snapshot(template.content);
+				}
+				if (!after || after.currency !== before.currency) {
+					return;
+				}
+				// Ignore other lines changed by a mini-cart or another tab.
+				var fields = new URLSearchParams(request.data);
+				var keys = action ? [action[2]] : Object.keys(before.lines);
+				keys.forEach(function (key) {
+					if (!action && !fields.has('cart[' + key + '][qty]')) {
+						return;
+					}
+					var old = before.lines[key];
+					var current = after.lines[key];
+					var delta = (current ? current.quantity : 0) - (old ? old.quantity : 0);
+					if (!delta) {
+						return;
+					}
+					var item = Object.assign({}, (current || old).item);
+					// Discard binary subtraction noise for measured quantities.
+					var amount = Number(Math.abs(delta).toPrecision(15));
+					var value = item.price * amount;
+					item.quantity = Number.isInteger(amount) ? amount : 1;
+					if (!Number.isInteger(amount)) {
+						item.price = value;
+					}
+					var scale = Math.pow(10, after.decimals);
+					queue.enqueue(delta > 0 ? 'add_to_cart' : 'remove_from_cart', {
+						currency: after.currency, value: Math.round((value + Number.EPSILON) * scale) / scale, items: [item]
+					});
+				});
+			});
+		});
+	}
+
 	/**
 	 * Retrieve a payload with the visitor's own cookies. Mutations require a
 	 * same-origin POST. Never copy order keys into query strings or referrers.
@@ -496,6 +558,7 @@
 			});
 			collectPage(doc, win, queue, settings);
 			if (win.jQuery && win.jQuery.fn) {
+				bindClassicCart(doc, win, queue);
 				['added_to_cart', 'removed_from_cart', 'updated_wc_div'].forEach(function (name) {
 					win.jQuery(doc.body).on(name, refresh);
 				});
