@@ -10,7 +10,7 @@
 
 # Hardal Analytics for WordPress
 
-WordPress plugin that loads the Hardal web tracker, tracks successful lead forms and, when WooCommerce is active, sends Hardal's standard store events. Logged-in customers are identified only after statistics consent is granted.
+WordPress plugin that loads the Hardal web tracker, tracks successful lead forms and, when WooCommerce is active, sends Hardal's standard store events. Identification is off by default and requires visitor consent.
 
 Version 1.3.0. Plugin slug: `hardal-analytics`. License: GPL-2.0-or-later.
 
@@ -36,7 +36,7 @@ Deactivating the plugin stops the tag and keeps settings. Deleting it runs `unin
 | Auto-track | on | `data-auto-track="true"` or `"false"` |
 | SPA tracking | on | `data-spa="true"` or `"false"` |
 | Send WooCommerce events | on | Standard store events below. Sites that saved settings before this key existed stay on. |
-| Identify logged-in customers | on | `hrd.identify()` after consent is granted. Sites that saved settings before this key existed stay on. |
+| Identify logged-in customers | off | Enable `hrd.identify()` for customers who grant analytics consent. |
 
 Both IDs must be UUIDs. The three destination fields are saved together. On multisite, changing the tracking domain requires both `manage_options` and `unfiltered_html`.
 
@@ -102,22 +102,24 @@ If Google Tag Manager or another plugin already sends these events, turn **Send 
 
 ## Consent
 
-With WP Consent API active, the bridge reads the saved `statistics` cookie and listens for `wp_listen_for_consent_change`. A saved or reported `allow` or an event with `accepted: true` maps to `"granted"`. A saved or reported `deny` or an event with `accepted: false` maps to `"denied"`.
+With WP Consent API active, Hardal reads the saved `statistics` choice and listens for changes. A statistics `allow` grants analytics consent. A statistics `deny` blocks identification even if the banner also grants Hardal consent. Generic `accepted: true` never grants consent. Without a statistics choice in the event, `accepted: false` withdraws consent.
 
-Without an explicit decision, consent stays `"unknown"` even when `wp_has_consent()` defaults to true on an opt-out site. The bridge sends no fallback signal. Only the literal string `"granted"` grants consent in `hrd.consent()`.
+A banner can call `hrd.consent("granted")` or `hrd.consent("denied")` directly. Without WP Consent API, Hardal ignores WP cookies. With identification enabled, the plugin observes banner calls so a delayed tracker response cannot undo a withdrawal.
 
-The bridge applies a known choice before loading the tracker from `data-hardal-src`. Cached HTML contains no visitor decision. Without WP Consent API, the tracker and the site's own banner handle consent.
+Until the visitor makes a choice, consent stays `"unknown"` and anonymous events continue. This also applies on opt-out sites. After a withdrawal, identification requires a new explicit grant. With WP Consent API active, identification waits until the plugin can check the WP decision. If the statistics cookie disappears or becomes unreadable, it can no longer authorize identification.
+
+The plugin applies saved WP choices in the browser before starting the tracker when the API is ready. Cached HTML contains no visitor decision. Clear the page and script caches after upgrading or changing the identification setting.
 
 The plugin scripts never write cookies or local storage. They use session storage only after a grant, for a same-tab product selection. Events can still be measured without identification. Up to 100 pending events wait in memory for the tracker.
 
 ## Identify
 
-**Identify logged-in customers** calls `hrd.identify(userId, traits)` only when consent is granted.
+**Identify logged-in customers** is off by default. If you upgraded from a version that defaulted to on, enable it again under **Settings → Hardal**. Once enabled, `hrd.identify(userId, traits)` runs only with analytics consent through WP statistics or Hardal.
 
 - `userId` is the WordPress user id as a string.
 - On multisite, only current site members qualify. Shared billing metadata is omitted.
 - Traits are the non-empty values among `email`, `firstName`, `lastName`, `phone`, `city`, `state`, `zip`, and `country`.
-- The tracker must report `hrd.consentStatus().data.consent === "granted"`. When the WP bridge is active, it must also confirm the grant.
+- The tracker must report `hrd.consentStatus().data.consent === "granted"`. The consent bridge must also confirm the grant.
 - The traits are fetched with the visitor's session cookie only after a grant. Phone numbers are sent as numbers when they can be normalized. They are not embedded in the cached page.
 - If a signed-in visitor grants consent later in the same visit, identify runs then. The plugin checks consent again before sending the traits.
 

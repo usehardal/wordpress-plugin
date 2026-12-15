@@ -6,9 +6,11 @@
  */
 
 hardal_test(
-	'consent bridge is enqueued only when the API, config, and request all allow it',
+	'consent bridge requires a configured public request and either WP Consent API or identify',
 	static function () {
 		hardal_assert_false( Hardal_Analytics_Consent::should_enqueue( false, true, true ) );
+		hardal_assert_true( Hardal_Analytics_Consent::should_enqueue( false, true, true, true ) );
+		hardal_assert_false( Hardal_Analytics_Consent::should_enqueue( false, true, false, true ) );
 		hardal_assert_false( Hardal_Analytics_Consent::should_enqueue( true, false, true ) );
 		hardal_assert_false( Hardal_Analytics_Consent::should_enqueue( true, true, false ) );
 		hardal_assert_true( Hardal_Analytics_Consent::should_enqueue( true, true, true ) );

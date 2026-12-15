@@ -117,7 +117,7 @@ hardal_test(
 );
 
 hardal_test(
-	'consent bridge is added in the head only when the consent API is active',
+	'WP Consent API loads the bridge in the head even with identify off',
 	static function () {
 		hardal_test_store_valid_settings();
 		$GLOBALS['hardal_test']['filter_overrides']['hardal_analytics_consent_api_active'] = true;

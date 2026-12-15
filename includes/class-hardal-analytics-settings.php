@@ -57,7 +57,7 @@ class Hardal_Analytics_Settings {
 			'auto_track'          => true,
 			'spa'                 => true,
 			'woocommerce_enabled' => true,
-			'identify_enabled'    => true,
+			'identify_enabled'    => false,
 		);
 	}
 
@@ -74,6 +74,11 @@ class Hardal_Analytics_Settings {
 			$stored = array();
 		}
 
+		// Older forms saved true even when the merchant left the default untouched.
+		if ( true !== ( $stored['identify_opt_in'] ?? false ) ) {
+			unset( $stored['identify_enabled'] );
+		}
+
 		$settings                        = array_merge( self::defaults(), $stored );
 		$settings['tracking_domain']     = is_string( $settings['tracking_domain'] ) ? $settings['tracking_domain'] : '';
 		$settings['tenant_id']           = is_string( $settings['tenant_id'] ) ? $settings['tenant_id'] : '';
@@ -82,6 +87,7 @@ class Hardal_Analytics_Settings {
 		$settings['spa']                 = Hardal_Analytics_Validator::to_bool( $settings['spa'] );
 		$settings['woocommerce_enabled'] = Hardal_Analytics_Validator::to_bool( $settings['woocommerce_enabled'] );
 		$settings['identify_enabled']    = Hardal_Analytics_Validator::to_bool( $settings['identify_enabled'] );
+		$settings['identify_opt_in']     = $settings['identify_enabled'];
 
 		return $settings;
 	}
@@ -214,7 +220,14 @@ class Hardal_Analytics_Settings {
 		$clean['auto_track']          = self::checkbox_enabled( $input, 'auto_track' );
 		$clean['spa']                 = self::checkbox_enabled( $input, 'spa' );
 		$clean['woocommerce_enabled'] = self::checkbox_enabled( $input, 'woocommerce_enabled' );
-		$clean['identify_enabled']    = self::checkbox_enabled( $input, 'identify_enabled' );
+
+		// Honor withdrawals immediately, but never enable identity for a rejected destination.
+		$identify = self::checkbox_enabled( $input, 'identify_opt_in' )
+			&& ( ! array_key_exists( 'identify_enabled', $input ) || self::checkbox_enabled( $input, 'identify_enabled' ) );
+		if ( ! $identify ) {
+			$clean['identify_enabled'] = false;
+			$clean['identify_opt_in']  = false;
+		}
 
 		$domain_raw = isset( $input['tracking_domain'] ) && is_string( $input['tracking_domain'] ) ? $input['tracking_domain'] : '';
 		$domain     = Hardal_Analytics_Validator::normalize_domain( $domain_raw );
@@ -232,9 +245,11 @@ class Hardal_Analytics_Settings {
 			}
 		}
 		if ( $domain['valid'] && $tenant['valid'] && $source['valid'] ) {
-			$clean['tracking_domain'] = $domain['value'];
-			$clean['tenant_id']       = $tenant['value'];
-			$clean['source_id']       = $source['value'];
+			$clean['tracking_domain']  = $domain['value'];
+			$clean['tenant_id']        = $tenant['value'];
+			$clean['source_id']        = $source['value'];
+			$clean['identify_enabled'] = $identify;
+			$clean['identify_opt_in']  = $identify;
 			if ( $domain['normalized'] ) {
 				self::notify_domain_normalized( $domain_raw, $domain['value'] );
 			}
@@ -436,9 +451,9 @@ class Hardal_Analytics_Settings {
 	 */
 	public static function field_identify_enabled() {
 		self::render_switch(
-			'identify_enabled',
+			'identify_opt_in',
 			'hardal-analytics-identify-enabled',
-			__( 'Call hrd.identify() for logged-in customers after statistics consent is granted.', 'hardal-analytics' ),
+			__( 'Call hrd.identify() for logged-in customers after consent is granted through WP statistics or Hardal.', 'hardal-analytics' ),
 			__( 'Identity is requested in a separate uncached request. It is not written into the page HTML, and it is not sent while consent is denied or unknown.', 'hardal-analytics' )
 		);
 	}
@@ -513,7 +528,7 @@ class Hardal_Analytics_Settings {
 		if ( Hardal_Analytics_Consent::is_api_active() ) {
 			echo '<li>' . esc_html__( 'WP Consent API is active. The statistics category is applied in the browser with hrd.consent() and is not written into the page HTML.', 'hardal-analytics' ) . '</li>';
 		} else {
-			echo '<li>' . esc_html__( 'WP Consent API is not active. Hardal will not send a consent signal, matching a plain tracker script tag.', 'hardal-analytics' ) . '</li>';
+			echo '<li>' . esc_html__( 'WP Consent API is not active. Your banner can grant or withdraw analytics consent through hrd.consent().', 'hardal-analytics' ) . '</li>';
 		}
 		if ( ! empty( $settings['woocommerce_enabled'] ) && class_exists( 'WooCommerce' ) ) {
 			echo '<li>' . esc_html__( 'WooCommerce events are on. Public product, cart, and checkout pages can send view_item, add_to_cart, begin_checkout, and purchase.', 'hardal-analytics' ) . '</li>';

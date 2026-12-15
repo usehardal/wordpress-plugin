@@ -63,17 +63,18 @@ class Hardal_Analytics_Consent {
 	/**
 	 * Whether the consent bridge script should be enqueued.
 	 *
-	 * All three arguments must be true. When the consent API is inactive the
-	 * bridge is omitted and the tracker receives no `hrd.consent()` call.
+	 * Identification also needs the bridge to distinguish native withdrawals
+	 * from late tracker responses when WP Consent API is absent.
 	 *
 	 * @since 1.0.0
 	 *
 	 * @param bool $consent_api_active WP Consent API is active.
 	 * @param bool $configured         Required tracker settings are valid.
 	 * @param bool $injecting          This request is allowed to print the tracker.
+	 * @param bool $identify_enabled   Merchant opted in to identification.
 	 * @return bool
 	 */
-	public static function should_enqueue( $consent_api_active, $configured, $injecting ) {
-		return (bool) $consent_api_active && (bool) $configured && (bool) $injecting;
+	public static function should_enqueue( $consent_api_active, $configured, $injecting, $identify_enabled = false ) {
+		return ( $consent_api_active || $identify_enabled ) && (bool) $configured && (bool) $injecting;
 	}
 }

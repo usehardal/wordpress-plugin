@@ -9,36 +9,7 @@ const {
 	mount
 } = require('../../assets/js/woocommerce-events.js');
 
-function createScheduler() {
-	let nextId = 1;
-	const timers = new Map();
-	return {
-		setInterval(fn) {
-			const id = nextId++;
-			timers.set(id, fn);
-			return id;
-		},
-		clearInterval(id) {
-			timers.delete(id);
-		},
-		tick() {
-			for (const fn of [...timers.values()]) {
-				fn();
-			}
-		},
-		get size() {
-			return timers.size;
-		}
-	};
-}
-
-function button(attrs) {
-	return {
-		getAttribute(name) {
-			return attrs[name] || '';
-		}
-	};
-}
+const { createScheduler, button, storefront, settle } = require('./storefront.js');
 
 test('calls hrd.track immediately and in order when the tracker is ready', () => {
 	const calls = [];
@@ -125,51 +96,10 @@ test('order-received URLs supply the order id and key', () => {
 	assert.equal(orderFromLocation({ pathname: '/product/tee/', search: '' }), null);
 });
 
-function storefront(session = {}) {
-	const listeners = {};
-	const jquery = {};
-	const requests = [];
-	const nonces = [];
-	const tracked = [];
-	const doc = {
-		body: {},
-		querySelector: selector => selector === 'link[rel="https://api.w.org/"]'
-			? { href: 'https://example.com/store/wp-json/' } : null,
-		addEventListener(name, handler) {
-			(listeners[name] ||= []).push(handler);
-		}
-	};
-	const win = {
-		wp_consent_type: 'optin',
-		jQuery: Object.assign(() => ({ on(name, handler) { jquery[name] = handler; } }), { fn: {} }),
-		hrd: { track: (...args) => { tracked.push(args); return Promise.resolve(); } },
-		async fetch(url, options) {
-			assert.equal(this, win);
-			const request = new URL(url);
-			request.options = options;
-			if (url.includes('hardal_analytics_nonce')) {
-				nonces.push(request);
-				return { success: true, data: { nonce: 'fresh' } };
-			}
-			requests.push(request);
-			const action = (request.searchParams.get('wc-ajax') || request.searchParams.get('action')).replace('hardal_analytics_', '');
-			return action === 'session' ? session : { event: action === 'item_list' ? 'view_item_list' : action, payload: { items: [{ item_id: '42' }] } };
-		}
-	};
-	function emit(name, event) {
-		for (const handler of listeners[name] || []) {
-			handler(event);
-		}
-	}
-	return { win, doc, emit, jquery, requests, tracked, listeners, nonces };
-}
-
 function saveStatistics(win, value) {
 	win.document = { cookie: 'wp_consent_statistics=' + value };
 	win.wp_has_consent = () => value === 'allow';
 }
-
-const settle = () => new Promise(resolve => setImmediate(resolve));
 
 test('classic navigation and AJAX removals use confirmed lines from the current store', async () => {
 	const session = { events: [] };
@@ -236,7 +166,7 @@ test('identify-only mode skips commerce listeners, search, page requests and ses
 		identify: { userId: '42' }, events: [{ event: 'view_cart', payload: {} }]
 	});
 	const identified = [];
-	doc.currentScript = button({ 'data-hardal-commerce': 'off' });
+	doc.currentScript = button({ 'data-hardal-identify': 'on', 'data-hardal-commerce': 'off' });
 	doc.body.className = 'search woocommerce-cart';
 	win.location = { search: '?s=coffee' };
 	win.hrd.consentStatus = () => ({ data: { consent: 'granted' } });
@@ -295,7 +225,7 @@ test('plain permalinks use configured home for session and later requests, with 
 test('without WooCommerce the admin AJAX success envelope identifies a consenting customer', async () => {
 	const { win, doc, requests, tracked } = storefront({ success: true, data: { identify: { userId: '42' }, events: [] } });
 	const admin = 'https://example.com/wp/wp-admin/admin-ajax.php';
-	doc.currentScript = button({ 'data-hardal-commerce': 'off', 'data-hardal-admin-ajax': admin });
+	doc.currentScript = button({ 'data-hardal-identify': 'on', 'data-hardal-commerce': 'off', 'data-hardal-admin-ajax': admin });
 	const ids = [];
 	win.hrd.consentStatus = () => ({ data: { consent: 'granted' } });
 	saveStatistics(win, 'allow');
@@ -1373,7 +1303,7 @@ test('identify-only pages wait for a grant before requesting a nonce or session'
 	for (const initial of ['unknown', 'denied']) {
 		const { win, doc, nonces, requests } = storefront({ identify: { userId: '42' } });
 		const scheduler = createScheduler();
-		doc.currentScript = button({ 'data-hardal-commerce': 'off', 'data-hardal-admin-ajax': 'https://example.com/admin-ajax.php' });
+		doc.currentScript = button({ 'data-hardal-identify': 'on', 'data-hardal-commerce': 'off', 'data-hardal-admin-ajax': 'https://example.com/admin-ajax.php' });
 		let status = initial;
 		const ids = [];
 		win.hrd.consentStatus = () => ({ data: { consent: status } });
@@ -1396,7 +1326,7 @@ test('identify-only pages wait for a grant before requesting a nonce or session'
 
 test('identify-only withdrawal while the nonce loads prevents the session request', async () => {
 	const { win, doc, requests } = storefront();
-	doc.currentScript = button({ 'data-hardal-commerce': 'off' });
+	doc.currentScript = button({ 'data-hardal-identify': 'on', 'data-hardal-commerce': 'off' });
 	let status = 'granted';
 	win.hrd.consentStatus = () => ({ data: { consent: status } });
 	win.hrd.identify = () => {};
@@ -1644,7 +1574,7 @@ test('blocked storage and a pending product list fall back to the public selecti
 	assert.equal(tracked.filter(([name]) => name === 'select_item').length, 1);
 });
 
-test('a generic grant enables identify and withdrawal blocks it on later refreshes', async () => {
+test('a statistics grant enables identify and withdrawal blocks it on later refreshes', async () => {
 	const { win, doc, emit, requests } = storefront({ identify: { userId: '42' } });
 	let status = 'unknown';
 	const ids = [];
@@ -1656,7 +1586,7 @@ test('a generic grant enables identify and withdrawal blocks it on later refresh
 	mount(win, doc);
 	await settle();
 	assert.equal(status, 'unknown');
-	emit('wp_listen_for_consent_change', { detail: { accepted: true } });
+	emit('wp_listen_for_consent_change', { detail: { statistics: 'allow' } });
 	await settle();
 	assert.equal(status, 'granted');
 	assert.deepEqual(ids, ['42']);

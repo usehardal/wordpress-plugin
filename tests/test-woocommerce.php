@@ -288,7 +288,7 @@ hardal_test(
 		hardal_assert_false( $settings['auto_track'] );
 		hardal_assert_true( $settings['spa'] );
 		hardal_assert_true( $settings['woocommerce_enabled'] );
-		hardal_assert_true( $settings['identify_enabled'] );
+		hardal_assert_false( $settings['identify_enabled'] );
 		hardal_assert_true( Hardal_Analytics_WooCommerce_Module::is_active( true, $settings, array() ) );
 		hardal_assert_true( Hardal_Analytics_WooCommerce_Module::should_enqueue_script( false, $settings, array() ) );
 	}
@@ -918,7 +918,7 @@ function wc_get_order( $id ) {
 hardal_test(
 	'private requests require same origin POST and explicit identity opt-in, including on multisite',
 	static function () {
-		hardal_test_set_option( hardal_test_ready_woo_settings() );
+		hardal_test_set_option( Hardal_Analytics_Settings::sanitize( hardal_test_submission() ) );
 		$module = new Hardal_Analytics_WooCommerce_Module();
 		$GLOBALS['hardal_test']['customer'] = 42;
 		$module->on_created_customer( 42 );
@@ -1545,7 +1545,7 @@ hardal_test(
 hardal_test(
 	'an expired same-origin session nonce returns a replacement without consuming events or exposing identity',
 	static function () {
-		hardal_test_set_option( hardal_test_ready_woo_settings() );
+		hardal_test_set_option( Hardal_Analytics_Settings::sanitize( hardal_test_submission() ) );
 		hardal_test_post();
 		$module = new Hardal_Analytics_WooCommerce_Module();
 		$GLOBALS['hardal_test']['customer'] = 42;
@@ -1589,7 +1589,7 @@ hardal_test(
 hardal_test(
 	'disabled commerce still permits authenticated identify through admin AJAX and never records changes',
 	static function () {
-		$settings = hardal_test_ready_woo_settings();
+		$settings = Hardal_Analytics_Settings::sanitize( hardal_test_submission() );
 		$settings['woocommerce_enabled'] = false;
 		hardal_test_set_option( $settings );
 		$module = new Hardal_Analytics_WooCommerce_Module();

@@ -16,7 +16,7 @@ function hardal_test_submission() {
 		'auto_track'          => '1',
 		'spa'                 => '1',
 		'woocommerce_enabled' => '1',
-		'identify_enabled'    => '1',
+		'identify_opt_in'     => '1',
 	);
 }
 
@@ -66,6 +66,7 @@ hardal_test(
 		hardal_assert_same( 'https://analytics.example.com', $clean['tracking_domain'] );
 		hardal_assert_same( '550e8400-e29b-41d4-a716-446655440000', $clean['tenant_id'] );
 		hardal_assert_same( '661f9511-f3ac-4d4c-995b-cbfbcb724111', $clean['source_id'] );
+		hardal_assert_false( $clean['identify_enabled'] );
 		hardal_assert_same( 'hardal_analytics_domain', $GLOBALS['hardal_test']['errors'][0]['code'] );
 		hardal_assert_same( 'error', $GLOBALS['hardal_test']['errors'][0]['type'] );
 		hardal_assert_contains( 'https://', $GLOBALS['hardal_test']['errors'][0]['message'] );
@@ -87,6 +88,7 @@ hardal_test(
 		$input['source_id']  = 'bad id';
 
 		$clean = Hardal_Analytics_Settings::sanitize( $input );
+		hardal_assert_false( $clean['identify_enabled'] );
 		hardal_assert_same( '77777777-e29b-41d4-a716-446655440000', $clean['tenant_id'] );
 		hardal_assert_same( '88888888-e29b-41d4-a716-446655440000', $clean['source_id'] );
 
@@ -179,6 +181,7 @@ hardal_test(
 		$GLOBALS['hardal_test']['wp']['multisite'] = true;
 		$input = hardal_test_submission();
 		$clean = Hardal_Analytics_Settings::sanitize( $input );
+		hardal_assert_false( $clean['identify_enabled'] );
 		hardal_assert_same( '', $clean['tracking_domain'] );
 		hardal_assert_same( '', $clean['tenant_id'] );
 		hardal_assert_contains( 'unfiltered_html', $GLOBALS['hardal_test']['errors'][0]['message'] );

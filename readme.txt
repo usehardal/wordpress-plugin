@@ -28,11 +28,13 @@ Auto-track and SPA tracking map to `data-auto-track` and `data-spa`. Both defaul
 
 = Consent =
 
-With WP Consent API active, the bridge reads the saved `statistics` cookie and listens for `wp_listen_for_consent_change`. A saved or reported `allow` or an event with `accepted: true` maps to `"granted"`. A saved or reported `deny` or an event with `accepted: false` maps to `"denied"`.
+With WP Consent API active, Hardal reads the saved `statistics` choice and listens for changes. A statistics `allow` grants analytics consent. A statistics `deny` blocks identification even if the banner also grants Hardal consent. Generic `accepted: true` never grants consent. Without a statistics choice in the event, `accepted: false` withdraws consent.
 
-Without an explicit decision, consent stays `"unknown"` even when `wp_has_consent()` defaults to true on an opt-out site. The bridge sends no fallback signal. Only the literal string `"granted"` grants consent in `hrd.consent()`.
+A banner can call `hrd.consent("granted")` or `hrd.consent("denied")` directly. Without WP Consent API, Hardal ignores WP cookies. With identification enabled, the plugin observes banner calls so a delayed tracker response cannot undo a withdrawal.
 
-The bridge applies a known choice before loading the tracker from `data-hardal-src`. Cached HTML contains no visitor decision. Without WP Consent API, the tracker and the site's own banner handle consent.
+Until the visitor makes a choice, consent stays `"unknown"` and anonymous events continue. This also applies on opt-out sites. After a withdrawal, identification requires a new explicit grant. With WP Consent API active, identification waits until the plugin can check the WP decision. If the statistics cookie disappears or becomes unreadable, it can no longer authorize identification.
+
+The plugin applies saved WP choices in the browser before starting the tracker when the API is ready. Cached HTML contains no visitor decision. Clear the page and script caches after upgrading or changing the identification setting.
 
 The plugin scripts never write cookies or local storage. They use session storage only after a grant, for a same-tab product selection. Events can still be measured without identification. Up to 100 pending events wait in memory for the tracker.
 
@@ -73,7 +75,7 @@ Use a unique string for `lead_id`, or omit it to generate one. The source label,
 
 = WooCommerce =
 
-Logged-in customers can be identified with `hrd.identify(userId, traits)` only after statistics consent is `granted`. On multisite, only current site members qualify and shared billing data is omitted. The traits are fetched in a separate request for that authenticated session and are not written into the page. If consent is granted later in the same visit, identify runs then. Turn **Identify logged-in customers** off to skip it. The switch defaults to on.
+**Identify logged-in customers** is off by default. Enable it under Settings -> Hardal, even if it was on in a version that defaulted to on. Logged-in customers can be identified with `hrd.identify(userId, traits)` only with analytics consent through WP statistics or Hardal. On multisite, only current site members qualify and shared billing data is omitted. The traits are fetched in a separate request for that authenticated session and are not written into the page. If consent is granted later in the same visit, identify runs then.
 
 Each item contains only `item_id`, `item_name`, `item_brand`, `item_category`, `price` and `quantity`. The ID is the item's own non-empty SKU or the plain product or variation ID. Variations inherit the parent’s brand and primary category. Missing terms are empty strings. Prices reflect discounts and exclude tax.
 
@@ -113,8 +115,8 @@ What is sent, and when:
 * Device and browser data such as user agent, viewport, and screen size, plus locale derived from the browser language and timezone.
 * Events this install is configured to collect. With auto-track on, that includes `page_view`, scroll milestones, and outbound clicks. With SPA tracking on, client-side route changes can send further page views.
 * A confirmed lead sends a lead ID and, when available, the source label, value and currency.
-* When Send WooCommerce events is on, product and list views, search terms, cart changes, checkout steps, and confirmed purchases. Purchase `value` excludes shipping and tax; `tax` and `shipping` are sent as their own numbers. When Identify logged-in customers is on and statistics consent is granted, the authenticated request can also send the customer id and non-empty name, email, phone, and address traits. Those traits are not placed in the cached page.
-* When statistics consent is granted, the collection endpoint may set a first-party visitor cookie on the tracking domain and keep visitor identifiers. On withdrawal, the bridge calls `hrd.consent("denied")` so identity fields are removed and an existing identity cookie is cleared. IP addresses are used transiently by the collector for geolocation and abuse prevention.
+* When Send WooCommerce events is on, product and list views, search terms, cart changes, checkout steps, and confirmed purchases. Purchase `value` excludes shipping and tax; `tax` and `shipping` are sent as their own numbers. When Identify logged-in customers is on and analytics consent is granted, the authenticated request can also send the customer id and non-empty name, email, phone, and address traits. Those traits are not placed in the cached page.
+* When analytics consent is granted, the collection endpoint may set a first-party visitor cookie on the tracking domain and keep visitor identifiers. On withdrawal, the bridge calls `hrd.consent("denied")` so identity fields are removed and an existing identity cookie is cleared. IP addresses are used transiently by the collector for geolocation and abuse prevention.
 
 The browser tracker is omitted from wp-admin, the Customizer, previews, feeds, AJAX, cron, XML-RPC, and REST responses. Nothing is sent while the required settings are empty or invalid.
 
@@ -154,7 +156,7 @@ The tracking domain, tenant ID, or source ID is empty or invalid, or the request
 
 = Does this work with Complianz, Cookiebot, or another banner? =
 
-Use a banner that integrates with the WP Consent API and map its statistics category. This plugin reads that category. It does not ship a separate integration for an individual banner. It respects native tracker decisions when WP Consent API is absent.
+Use a banner that integrates with the WP Consent API and map its statistics category. This plugin reads that category. It does not ship a separate integration for an individual banner. A banner can also call `hrd.consent("granted")` when there is no WP decision.
 
 = Can a full-page cache freeze one visitor's consent choice? =
 
@@ -168,6 +170,7 @@ Deactivation removes the tracker tag on the next request. Settings remain. Delet
 
 = 1.3.0 =
 * Track confirmed leads from Contact Form 7, WPForms, Gravity Forms and custom forms, with or without WooCommerce.
+* Default customer identification to off. Generic acceptance alone no longer grants analytics consent.
 * Keep consent unknown until a decision and use session storage only for consented product selections.
 * Send six standard item fields and include shipping and payment method titles with purchases.
 * Restrict guest purchase access and keep consent withdrawals in effect when tracker responses arrive late.
@@ -186,7 +189,7 @@ Deactivation removes the tracker tag on the next request. Settings remain. Delet
 == Upgrade Notice ==
 
 = 1.3.0 =
-Tightens guest purchase access and fixes consent, cart and collection tracking. Existing settings are kept.
+Tightens guest purchase access and fixes consent, cart and collection tracking. To identify customers, enable **Identify logged-in customers** again after upgrading from a default-on build.
 
 = 1.2.0 =
 Adds the rest of the standard store events and identifies logged-in customers only after statistics consent is granted. Existing settings are kept.

@@ -453,7 +453,7 @@
 		var queue = createQueue(win, settings);
 		var script = doc.currentScript;
 		var commerce = attr(script, 'data-hardal-commerce') !== 'off';
-		var identify = attr(script, 'data-hardal-identify') !== 'off';
+		var identify = attr(script, 'data-hardal-identify') === 'on';
 		var admin = attr(script, 'data-hardal-admin-ajax');
 		settings.fetch = settings.fetch || (win.fetch && win.fetch.bind(win));
 		settings.homeUrl = settings.homeUrl || attr(script, 'data-hardal-home') || homeUrl(doc);

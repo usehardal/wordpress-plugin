@@ -4,28 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createBridge, mount, mapConsentValue } = require('../../assets/js/consent-bridge.js');
 
-function createScheduler() {
-	let nextId = 1;
-	const timers = new Map();
-	return {
-		setInterval(fn) {
-			const id = nextId++;
-			timers.set(id, fn);
-			return id;
-		},
-		clearInterval(id) {
-			timers.delete(id);
-		},
-		tick() {
-			for (const fn of [...timers.values()]) {
-				fn();
-			}
-		},
-		get size() {
-			return timers.size;
-		}
-	};
-}
+const { createScheduler } = require('./storefront.js');
 
 function savedStatistics(value = 'allow') {
 	return {
@@ -522,11 +501,15 @@ test('unknown consent loads the tracker without data-consent or a fallback call'
 	}
 });
 
-test('generic accepted decisions become literal tracker strings and ignore unrelated values', () => {
+test('only generic false withdraws consent', () => {
 	const calls = [];
 	const win = { hrd: { consent: v => calls.push(v) } };
 	const bridge = createBridge(win, createScheduler());
-	for (const accepted of ['true', null, true, false]) bridge.onChange({ detail: { accepted } });
+	for (const accepted of ['true', 'false', null, true]) bridge.onChange({ detail: { accepted } });
+	assert.deepEqual(calls, []);
+	bridge.onChange({ detail: { statistics: 'allow' } });
+	bridge.onChange({ detail: { accepted: false } });
+	bridge.onChange({ detail: { accepted: true } });
 	assert.deepEqual(calls, ['granted', 'denied']);
 });
 
@@ -535,11 +518,94 @@ test('a new decision can wait for the tracker after earlier polling ended', () =
 	const calls = [];
 	const win = {};
 	const bridge = createBridge(win, { ...scheduler, maxHrdAttempts: 1 });
-	bridge.onChange({ detail: { accepted: true } });
+	bridge.onChange({ detail: { statistics: 'allow' } });
 	scheduler.tick();
 	assert.equal(scheduler.size, 0);
-	bridge.onChange({ detail: { accepted: false } });
+	bridge.onChange({ detail: { statistics: 'deny' } });
 	win.hrd = { consent: value => calls.push(value) };
 	scheduler.tick();
 	assert.deepEqual(calls, ['denied']);
+});
+
+test('Hardal consent works without a WP choice but cannot override withdrawal', () => {
+	for (const withdrawal of [{ statistics: 'deny' }, { accepted: false }]) {
+		let status = 'unknown';
+		const win = {
+			wp_consent_type: 'optin', wp_has_consent: () => false, document: { cookie: '' },
+			hrd: {
+				consent(value) { status = value; },
+				consentStatus: () => ({ data: { consent: status } })
+			}
+		};
+		const bridge = createBridge(win, createScheduler());
+		assert.equal(bridge.granted(), false);
+		win.hrd.consent('granted');
+		assert.equal(bridge.granted(), true);
+		win.hrd.consent('denied');
+		assert.equal(bridge.granted(), false);
+		bridge.onChange({ detail: withdrawal });
+		status = 'granted';
+		assert.equal(bridge.granted(), false);
+	}
+});
+
+test('removing a saved WP choice cannot turn stale tracker status into a native grant', () => {
+	for (const choice of ['allow', 'deny']) {
+		const win = {
+			...savedStatistics(choice), wp_consent_type: 'optin',
+			hrd: { consent() {}, consentStatus: () => ({ data: { consent: 'granted' } }) }
+		};
+		const bridge = createBridge(win, createScheduler());
+		assert.equal(bridge.granted(), choice === 'allow');
+		win.document.cookie = '';
+		assert.equal(bridge.granted(), false);
+		win.hrd.consent('granted');
+		assert.equal(bridge.granted(), true);
+	}
+});
+
+test('a late native grant response cannot undo a newer native withdrawal', async () => {
+	let status = 'unknown';
+	let finishGrant;
+	const win = {
+		wp_has_consent: () => false, wp_consent_type: 'optin', document: { cookie: '' },
+		hrd: {
+			consentStatus: () => ({ data: { consent: status } }),
+			consent(value) {
+				status = value;
+				if (value === 'granted') {
+					return new Promise(resolve => { finishGrant = () => { status = value; resolve(); }; });
+				}
+			}
+		}
+	};
+	const bridge = createBridge(win, createScheduler());
+	bridge.syncFromWp();
+	const pending = win.hrd.consent('granted');
+	assert.equal(bridge.granted(), true);
+	win.hrd.consent('denied');
+	assert.equal(bridge.granted(), false);
+	finishGrant();
+	await pending;
+	assert.equal(bridge.granted(), false);
+	win.hrd.consent('granted');
+	assert.equal(bridge.granted(), true);
+});
+
+test('a stale tracker grant cannot turn an initial WP cookie read into a regrant', () => {
+	let status = 'unknown';
+	const win = {
+		wp_consent_type: 'optin',
+		hrd: {
+			consent(value) { status = value; },
+			consentStatus: () => ({ data: { consent: status } })
+		}
+	};
+	const bridge = createBridge(win, createScheduler());
+	bridge.onChange({ detail: { accepted: false } });
+	status = 'granted';
+	Object.assign(win, savedStatistics());
+	assert.equal(bridge.granted(), false);
+	bridge.onChange({ detail: { statistics: 'allow' } });
+	assert.equal(bridge.granted(), true);
 });

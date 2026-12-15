@@ -208,7 +208,7 @@ class Hardal_Analytics_WooCommerce_Module implements Hardal_Analytics_Module {
 	}
 
 	/**
-	 * Boolean setting, defaulting to on when the key was never saved.
+	 * Boolean setting with its default when the key was never saved.
 	 *
 	 * @since 1.2.0
 	 *
@@ -218,7 +218,7 @@ class Hardal_Analytics_WooCommerce_Module implements Hardal_Analytics_Module {
 	 */
 	public static function setting_flag( array $settings, $key ) {
 		if ( ! array_key_exists( $key, $settings ) ) {
-			return true;
+			return Hardal_Analytics_Settings::defaults()[ $key ] ?? false;
 		}
 		return Hardal_Analytics_Validator::to_bool( $settings[ $key ] );
 	}
@@ -252,9 +252,7 @@ class Hardal_Analytics_WooCommerce_Module implements Hardal_Analytics_Module {
 						$attributes['data-hardal-commerce']   = 'off';
 						$attributes['data-hardal-admin-ajax'] = admin_url( 'admin-ajax.php' );
 					}
-					if ( ! self::setting_flag( $settings, 'identify_enabled' ) ) {
-						$attributes['data-hardal-identify'] = 'off';
-					}
+					$attributes['data-hardal-identify'] = self::setting_flag( $settings, 'identify_enabled' ) ? 'on' : 'off';
 				}
 				return $attributes;
 			}

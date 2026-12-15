@@ -157,7 +157,21 @@ class Hardal_Analytics_Plugin {
 			return;
 		}
 
-		if ( Hardal_Analytics_Consent::should_enqueue( Hardal_Analytics_Consent::is_api_active(), true, true ) ) {
+		$wp_consent = Hardal_Analytics_Consent::is_api_active();
+		$identify   = Hardal_Analytics_Settings::get()['identify_enabled'];
+		if ( Hardal_Analytics_Consent::should_enqueue( $wp_consent, true, true, $identify ) ) {
+			if ( ! $wp_consent ) {
+				add_filter(
+					'wp_script_attributes',
+					static function ( $attributes ) {
+						if ( Hardal_Analytics_Consent::HANDLE . '-js' === ( $attributes['id'] ?? '' ) ) {
+							$attributes['data-hardal-consent'] = 'native';
+						}
+						return $attributes;
+					}
+				);
+			}
+
 			wp_enqueue_script(
 				Hardal_Analytics_Consent::HANDLE,
 				plugins_url( 'assets/js/consent-bridge.js', HARDAL_ANALYTICS_FILE ),
