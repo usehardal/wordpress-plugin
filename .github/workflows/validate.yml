@@ -1,0 +1,83 @@
+name: validate
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: wordpress
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -proot"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=12
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Branch name
+        if: github.event_name == 'pull_request'
+        env:
+          HEAD_REF: ${{ github.head_ref }}
+          ACTOR: ${{ github.actor }}
+        run: node scripts/check-branch.mjs
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.3"
+          coverage: none
+          tools: composer
+          extensions: curl, intl, mbstring, mysqli, xml, zip
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install PHP dependencies
+        run: composer install --no-interaction --no-progress
+
+      - name: PHP lint
+        run: find . -name '*.php' -not -path './vendor/*' -not -path './dist/*' -print0 | xargs -0 -n1 php -l
+
+      - name: PHP tests
+        run: php tests/run.php
+
+      - name: JavaScript tests
+        run: node --test tests/js/*.test.js
+
+      - name: PHPCS
+        run: vendor/bin/phpcs
+
+      - name: Build plugin zip
+        run: ./scripts/build-zip.sh
+
+      - name: Install WP-CLI
+        run: |
+          curl -fsSL -o /tmp/wp-cli.phar https://raw.githubusercontent.com/wp-cli/builds/gh-pages/phar/wp-cli.phar
+          php /tmp/wp-cli.phar --info
+
+      - name: Plugin Check
+        run: |
+          set -euo pipefail
+          php /tmp/wp-cli.phar core download --path=/tmp/wordpress
+          php /tmp/wp-cli.phar config create --path=/tmp/wordpress --dbname=wordpress --dbuser=root --dbpass=root --dbhost=127.0.0.1 --skip-check
+          php /tmp/wp-cli.phar core install --path=/tmp/wordpress --url=http://localhost --title='Hardal CI' --admin_user=admin --admin_password='admin-pass-123' --admin_email=admin@example.com --skip-email
+          rm -rf /tmp/wordpress/wp-content/plugins/hardal-analytics
+          unzip -q dist/hardal-analytics.zip -d /tmp/wordpress/wp-content/plugins
+          php /tmp/wp-cli.phar plugin activate hardal-analytics --path=/tmp/wordpress
+          php /tmp/wp-cli.phar plugin install plugin-check --activate --path=/tmp/wordpress
+          php /tmp/wp-cli.phar plugin check hardal-analytics --path=/tmp/wordpress --include-low-severity-errors --include-low-severity-warnings --include-experimental
