@@ -31,6 +31,7 @@ test('saved statistics denial uses the configured prefix before the first tracke
 	};
 	const bridge = mount(win, doc, createScheduler());
 	assert.equal(attrs['data-consent'], 'denied');
+	assert.equal(attrs.src, '/tracker.js');
 	assert.deepEqual(calls, ['denied']);
 	doc.cookie = 'site_statistics=allow';
 	bridge.syncFromWp();
@@ -319,6 +320,23 @@ test('withdrawal during download updates the activated script without reloading 
 	assert.equal(writes.filter(key => key === 'src').length, 1);
 });
 
+test('a tracker started with the saved choice gets no extra consent call', () => {
+	const attrs = { 'data-hardal-src': '/tracker.js' };
+	const tag = {
+		getAttribute: key => attrs[key],
+		setAttribute: (key, value) => { attrs[key] = value; },
+		removeAttribute: key => { delete attrs[key]; }
+	};
+	const doc = { addEventListener() {}, querySelector: () => tag };
+	const win = { wp_consent_type: 'optin', ...savedStatistics('deny') };
+	const bridge = mount(win, doc, createScheduler());
+	assert.equal(attrs['data-consent'], 'denied');
+	const calls = [];
+	win.hrd = { consent: value => calls.push(value), consentStatus: () => ({ data: { consent: attrs['data-consent'] } }) };
+	bridge.flush();
+	assert.deepEqual(calls, []);
+});
+
 test('focus and returning to a visible tab apply a withdrawal made elsewhere', () => {
 	for (const event of ['focus', 'visibilitychange']) {
 		const listeners = {};
@@ -559,7 +577,7 @@ test('removing a saved WP choice cannot turn stale tracker status into a native 
 		assert.equal(bridge.granted(), choice === 'allow');
 		win.document.cookie = '';
 		assert.equal(bridge.granted(), false);
-		win.hrd.consent('granted');
+		bridge.onChange({ detail: { statistics: 'allow' } });
 		assert.equal(bridge.granted(), true);
 	}
 });
@@ -588,7 +606,7 @@ test('a late native grant response cannot undo a newer native withdrawal', async
 	finishGrant();
 	await pending;
 	assert.equal(bridge.granted(), false);
-	win.hrd.consent('granted');
+	bridge.onChange({ detail: { statistics: 'allow' } });
 	assert.equal(bridge.granted(), true);
 });
 

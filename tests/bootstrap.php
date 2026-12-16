@@ -815,5 +815,6 @@ require_once HARDAL_ANALYTICS_PATH . 'includes/class-hardal-analytics-consent.ph
 require_once HARDAL_ANALYTICS_PATH . 'includes/class-hardal-analytics-settings.php';
 require_once HARDAL_ANALYTICS_PATH . 'includes/class-hardal-analytics-uninstaller.php';
 require_once HARDAL_ANALYTICS_PATH . 'includes/class-hardal-analytics-woocommerce-items.php';
+require_once HARDAL_ANALYTICS_PATH . 'includes/class-hardal-analytics-woocommerce-products.php';
 require_once HARDAL_ANALYTICS_PATH . 'includes/class-hardal-analytics-woocommerce-module.php';
 require_once HARDAL_ANALYTICS_PATH . 'includes/class-hardal-analytics-plugin.php';

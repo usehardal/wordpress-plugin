@@ -13,7 +13,7 @@ test('missing identify attribute keeps identity off even with granted consent', 
 	win.hrd.consentStatus = () => ({ data: { consent: 'granted' } });
 	mount(win, doc);
 	await settle();
-	assert.equal(requests[0].options.body.includes('identify=1'), false);
+	assert.deepEqual(requests, []);
 	assert.deepEqual(ids, []);
 });
 
@@ -43,7 +43,7 @@ test('generic acceptance keeps events anonymous until statistics consent is gran
 	emit('wc-blocks_added_to_cart', {});
 	await settle();
 	assert.equal(status, 'denied');
-	assert.deepEqual(requests.map(url => url.options.body.includes('identify=1')), [false, false, true, false]);
+	assert.deepEqual(requests.map(url => url.options.body.includes('identify=1')), [false, false]);
 });
 
 test('a site banner can grant Hardal consent with WP active and no statistics cookie', async () => {
@@ -66,7 +66,7 @@ test('a site banner can grant Hardal consent with WP active and no statistics co
 	assert.deepEqual(ids, ['42']);
 });
 
-test('without WP Consent API a late grant response cannot identify after withdrawal', async () => {
+test('native-only identification checks the latest tracker status without wrapping consent', async () => {
 	const { win, doc, emit, requests } = storefront({ identify: { userId: '42' } });
 	const scheduler = createScheduler();
 	const ids = [];
@@ -76,7 +76,7 @@ test('without WP Consent API a late grant response cannot identify after withdra
 	delete win.hrd;
 	doc.currentScript = button({ 'data-hardal-consent': 'native' });
 	require('../../assets/js/consent-bridge.js').mount(win, doc, scheduler);
-	doc.currentScript = button({ 'data-hardal-identify': 'on' });
+	doc.currentScript = button({ 'data-hardal-page': JSON.stringify({ identify: { userId: '42' } }) });
 	win.hrd = tracker;
 	tracker.consentStatus = () => ({ data: { consent: status } });
 	tracker.identify = id => ids.push(id);
@@ -88,9 +88,9 @@ test('without WP Consent API a late grant response cannot identify after withdra
 	mount(win, doc, scheduler);
 	await settle();
 	const pending = tracker.consent('granted');
-	tracker.consent('denied');
 	finish();
 	await pending;
+	tracker.consent('denied');
 	scheduler.tick();
 	await settle();
 	assert.equal(status, 'denied');
@@ -114,21 +114,20 @@ test('native-only pages ignore WP events, cookies and API polling', async () => 
 	doc.cookie = 'wp_consent_statistics=deny';
 	require('../../assets/js/consent-bridge.js').mount(win, doc, scheduler);
 	assert.equal(scheduler.size, 0);
-	doc.currentScript = button({ 'data-hardal-identify': 'on' });
+	doc.currentScript = button({ 'data-hardal-page': JSON.stringify({ identify: { userId: '42' } }) });
 	mount(win, doc, scheduler);
 	emit('wp_listen_for_consent_change', { detail: { statistics: 'allow' } });
 	await settle();
 	assert.equal(status, 'unknown');
-	assert.equal(requests[0].options.body.includes('identify=1'), false);
+	assert.deepEqual(requests, []);
 	win.hrd.consent('granted');
 	scheduler.tick();
 	await settle();
 	assert.deepEqual(ids, ['42']);
 });
 
-test('removing a saved statistics grant while the identity request is pending blocks identify', async () => {
-	let finish;
-	const session = new Promise(resolve => { finish = resolve; });
+test('removing a saved statistics grant while tracker loading is pending blocks identify', async () => {
+	const session = { identify: { userId: '42' } };
 	const { win, doc, emit, requests } = storefront(session);
 	const scheduler = createScheduler();
 	const ids = [];
@@ -136,15 +135,15 @@ test('removing a saved statistics grant while the identity request is pending bl
 	win.wp_has_consent = () => false;
 	win.hrd.consent = value => { status = value; };
 	win.hrd.consentStatus = () => ({ data: { consent: status } });
-	win.hrd.identify = id => ids.push(id);
 	require('../../assets/js/consent-bridge.js').mount(win, doc, scheduler);
 	doc.cookie = 'wp_consent_statistics=allow';
 	emit('wp_listen_for_consent_change', { detail: { statistics: 'allow' } });
 	mount(win, doc, scheduler);
 	await settle();
-	assert.ok(requests.some(url => url.options.body.includes('identify=1')));
+	assert.deepEqual(requests, []);
 	doc.cookie = '';
-	finish({ identify: { userId: '42' } });
+	win.hrd.identify = id => ids.push(id);
+	scheduler.tick();
 	await settle();
 	assert.deepEqual(ids, []);
 });

@@ -23,7 +23,7 @@ function banner(cookie = '') {
 	return { win, calls, pending };
 }
 
-test('saved and event-only statistics refusals block native grants before transmission', () => {
+test('saved and event-only statistics refusals block identity without intercepting native calls', () => {
 	for (const cookie of ['wp_consent_statistics=deny', '', 'wp_consent_statistics=allow']) {
 		const { win, calls } = banner(cookie);
 		const bridge = createBridge(win, createScheduler());
@@ -31,8 +31,8 @@ test('saved and event-only statistics refusals block native grants before transm
 		if (!cookie.endsWith('deny')) bridge.onChange({ detail: { statistics: 'deny' } });
 		const before = calls.slice();
 		win.hrd.consent('granted');
-		assert.deepEqual(calls, before);
-		assert.equal(win.hrd.consentStatus().data.consent, 'denied');
+		assert.deepEqual(calls, [...before, 'granted']);
+		assert.equal(win.hrd.consentStatus().data.consent, 'granted');
 		assert.equal(bridge.granted(), false);
 		win.document.cookie = 'wp_consent_statistics=allow';
 		bridge.onChange({ detail: { statistics: 'allow' } });
@@ -55,14 +55,14 @@ test('a read-only tracker still accepts WP choices and blocks identity after wit
 
 for (const order of [[0, 1], [1, 0]]) {
 	for (const latest of ['denied', 'granted']) {
-		test('latest native ' + latest + ' survives response order ' + order, async () => {
+		test('WP ' + latest + ' survives response order ' + order, async () => {
 			const { win, calls, pending } = banner();
 			const bridge = createBridge(win, createScheduler());
 			const first = latest === 'denied' ? 'granted' : 'denied';
-			const requests = [win.hrd.consent(first), win.hrd.consent(latest)];
+			for (const statistics of [first, latest]) bridge.onChange({ detail: { statistics: statistics === 'granted' ? 'allow' : 'deny' } });
 			for (const index of order) {
 				pending[index]();
-				await requests[index];
+				await Promise.resolve();
 				assert.equal(bridge.granted(), latest === 'granted');
 				assert.equal(win.hrd.consentStatus().data.consent, latest);
 			}
@@ -77,7 +77,7 @@ test('a saved denial blocks grants even before WP consent type is ready', () => 
 	delete win.wp_consent_type;
 	const bridge = createBridge(win, createScheduler());
 	win.hrd.consent('granted');
-	assert.equal(calls.includes('granted'), false);
+	assert.deepEqual(calls, ['granted']);
 	assert.equal(bridge.granted(), false);
 });
 
@@ -98,7 +98,7 @@ test('generic withdrawal cannot hide a newly saved statistics denial', () => {
 	win.document.cookie = 'wp_consent_statistics=deny';
 	bridge.onChange({ detail: { accepted: false } });
 	win.hrd.consent('granted');
-	assert.deepEqual(calls, ['denied']);
+	assert.deepEqual(calls, ['denied', 'granted']);
 	assert.equal(bridge.granted(), false);
 });
 
@@ -135,13 +135,9 @@ test('removing an old allow cannot erase an event denial or change the error con
 	bridge.syncFromWp();
 	bridge.onChange({ detail: { statistics: 'deny' } });
 	win.document.cookie = '';
-	const response = win.hrd.consent('granted');
+	win.hrd.consent('granted');
 	assert.equal(bridge.granted(), false);
-	assert.deepEqual(calls, ['granted', 'denied']);
-	const result = await response;
-	assert.equal(result.error.code, 'CONSENT_REQUIRED');
-	assert.equal(result.path, '/collect/');
-	assert.equal(new Date(result.timestamp).toISOString(), result.timestamp);
+	assert.deepEqual(calls, ['granted', 'denied', 'granted']);
 });
 
 test('clearing the statistics cookie cannot erase a native withdrawal', async () => {
@@ -150,6 +146,7 @@ test('clearing the statistics cookie cannot erase a native withdrawal', async ()
 	bridge.syncFromWp();
 	win.hrd.consent('denied');
 	win.document.cookie = '';
+	assert.equal(bridge.granted(), false);
 	pending[0]();
 	await Promise.resolve();
 	assert.equal(win.hrd.consentStatus().data.consent, 'denied');
@@ -166,7 +163,7 @@ test('a banner that updates the cookie and grants sends one grant', () => {
 	assert.equal(bridge.granted(), true);
 });
 
-test('a failed banner withdrawal immediately blocks identify', () => {
+test('a failed WP withdrawal immediately blocks identify', () => {
 	const { win } = banner();
 	const send = win.hrd.consent;
 	win.hrd.consent = value => {
@@ -176,11 +173,11 @@ test('a failed banner withdrawal immediately blocks identify', () => {
 	const bridge = createBridge(win, createScheduler());
 	win.hrd.consent('granted');
 	assert.equal(bridge.granted(), true);
-	assert.throws(() => win.hrd.consent('denied'));
+	bridge.onChange({ detail: { statistics: 'deny' } });
 	assert.equal(bridge.granted(), false);
 });
 
-test('a native grant already made before the observer loads is recognized', () => {
+test('a native grant already made before the bridge loads is recognized', () => {
 	const { win, calls } = banner();
 	delete win.wp_has_consent;
 	win.hrd.consent('granted');
@@ -206,7 +203,7 @@ test('WP mode checks denials before API load and waits for readiness before iden
 		const bridge = createBridge(win, createScheduler());
 		bridge.syncFromWp();
 		win.hrd.consent('granted');
-		assert.equal(calls.includes('granted'), !cookie);
+		assert.deepEqual(calls, cookie ? ['denied', 'granted'] : ['granted']);
 		assert.equal(bridge.granted(), false);
 		win.wp_has_consent = () => false;
 		assert.equal(bridge.granted(), !cookie);
@@ -224,7 +221,7 @@ test('a statistics event backed by a cookie loses its grant when cookie access f
 	assert.equal(bridge.granted(), false);
 });
 
-test('an independent Hardal grant survives removal of a matching statistics cookie', () => {
+test('removing a saved grant fails closed even when native status still says granted', () => {
 	for (const nativeFirst of [true, false]) {
 		const { win } = banner();
 		const bridge = createBridge(win, createScheduler());
@@ -234,7 +231,7 @@ test('an independent Hardal grant survives removal of a matching statistics cook
 		bridge.onChange({ detail: { statistics: 'allow' } });
 		if (!nativeFirst) win.hrd.consent('granted');
 		win.document.cookie = '';
-		assert.equal(bridge.granted(), true);
+		assert.equal(bridge.granted(), false);
 	}
 });
 

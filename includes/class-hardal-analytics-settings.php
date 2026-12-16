@@ -17,6 +17,13 @@ if ( ! defined( 'ABSPATH' ) ) {
 class Hardal_Analytics_Settings {
 
 	/**
+	 * Rejected values for this form render only. Never used by get().
+	 *
+	 * @var array
+	 */
+	private static $submitted = array();
+
+	/**
 	 * Option name deleted on uninstall.
 	 *
 	 * @since 1.0.0
@@ -123,7 +130,8 @@ class Hardal_Analytics_Settings {
 			__( 'Tracking domain', 'hardal-analytics' ),
 			array( __CLASS__, 'field_tracking_domain' ),
 			self::PAGE,
-			'hardal_analytics_beacon'
+			'hardal_analytics_beacon',
+			array( 'label_for' => 'hardal-analytics-tracking-domain' )
 		);
 
 		add_settings_field(
@@ -131,7 +139,8 @@ class Hardal_Analytics_Settings {
 			__( 'Tenant ID', 'hardal-analytics' ),
 			array( __CLASS__, 'field_tenant_id' ),
 			self::PAGE,
-			'hardal_analytics_beacon'
+			'hardal_analytics_beacon',
+			array( 'label_for' => 'hardal-analytics-tenant-id' )
 		);
 
 		add_settings_field(
@@ -139,7 +148,8 @@ class Hardal_Analytics_Settings {
 			__( 'Source ID', 'hardal-analytics' ),
 			array( __CLASS__, 'field_source_id' ),
 			self::PAGE,
-			'hardal_analytics_beacon'
+			'hardal_analytics_beacon',
+			array( 'label_for' => 'hardal-analytics-source-id' )
 		);
 
 		add_settings_field(
@@ -186,7 +196,7 @@ class Hardal_Analytics_Settings {
 	 * Sanitize a settings submission.
 	 *
 	 * Keep the previous destination together if any required field is invalid.
-	 * WordPress calls this from options.php after the settings nonce is verified.
+	 * The settings form verifies the nonce before invoking the registered sanitizer.
 	 *
 	 * @since 1.0.0
 	 *
@@ -229,6 +239,11 @@ class Hardal_Analytics_Settings {
 			$clean['identify_opt_in']  = false;
 		}
 
+		// update_option and add_option can sanitize the same result again.
+		if ( $input === $clean && get_settings_errors( self::OPTION ) ) {
+			return $clean;
+		}
+
 		$domain_raw = isset( $input['tracking_domain'] ) && is_string( $input['tracking_domain'] ) ? $input['tracking_domain'] : '';
 		$domain     = Hardal_Analytics_Validator::normalize_domain( $domain_raw );
 		$tenant     = Hardal_Analytics_Validator::sanitize_identifier( $input['tenant_id'] ?? '', 'tenant' );
@@ -253,6 +268,14 @@ class Hardal_Analytics_Settings {
 			if ( $domain['normalized'] ) {
 				self::notify_domain_normalized( $domain_raw, $domain['value'] );
 			}
+		} else {
+			self::$submitted = array( 'identify_opt_in' => $identify );
+			foreach ( array( 'tracking_domain', 'tenant_id', 'source_id' ) as $key ) {
+				self::$submitted[ $key ] = isset( $input[ $key ] ) && is_string( $input[ $key ] ) ? $input[ $key ] : '';
+			}
+			if ( preg_match( '/[@?#]/', $domain_raw ) ) {
+				self::$submitted['tracking_domain'] = '';
+			}
 		}
 
 		return $clean;
@@ -270,15 +293,31 @@ class Hardal_Analytics_Settings {
 			wp_die( esc_html__( 'You do not have permission to manage Hardal settings.', 'hardal-analytics' ) );
 		}
 
-		$settings = self::get();
+		// Leave custom option-page permission checks to WordPress when present.
+		$custom_access = has_filter( 'option_page_capability_' . self::GROUP );
+		$action        = $custom_access ? 'options.php' : 'options-general.php?page=' . self::PAGE;
+
+		// Render rejected values in this request, without storing a draft.
+		self::$submitted = array();
+		if ( ! $custom_access && isset( $_POST[ self::OPTION ] ) ) {
+			check_admin_referer( self::GROUP . '-options' );
+			$clean = sanitize_option( self::OPTION, wp_unslash( $_POST[ self::OPTION ] ) );
+			update_option( self::OPTION, $clean );
+			if ( ! get_settings_errors( self::OPTION ) ) {
+				add_settings_error( self::OPTION, 'settings_updated', __( 'Settings saved.', 'hardal-analytics' ), 'success' );
+			}
+			settings_errors( self::OPTION );
+		}
 
 		echo '<div class="wrap">';
 		echo '<h1>' . esc_html( get_admin_page_title() ) . '</h1>';
-		settings_errors();
-		self::render_status( $settings );
-		echo '<form action="' . esc_url( admin_url( 'options.php' ) ) . '" method="post">';
+		if ( ! self::$submitted ) {
+			self::render_status( self::get() );
+		}
+		echo '<form action="' . esc_url( admin_url( $action ) ) . '" method="post">';
 		settings_fields( self::GROUP );
 		do_settings_sections( self::PAGE );
+		self::$submitted = array();
 		submit_button( __( 'Save settings', 'hardal-analytics' ) );
 		echo '</form>';
 		echo '</div>';
@@ -305,7 +344,7 @@ class Hardal_Analytics_Settings {
 		echo wp_kses(
 			sprintf(
 				/* translators: 1: opening anchor tag for the privacy policy, 2: closing anchor tag, 3: opening anchor tag for the terms, 4: closing anchor tag */
-				__( 'Public pages load tracker.js from the tracking domain you enter and send analytics to that Hardal collection endpoint. See the %1$sHardal privacy policy%2$s and %3$sterms of service%4$s.', 'hardal-analytics' ),
+				__( 'Public pages load the tracker from your tracking domain and send analytics there. See the %1$sHardal privacy policy%2$s and %3$sterms of service%4$s.', 'hardal-analytics' ),
 				$privacy,
 				'</a>',
 				$terms,
@@ -340,14 +379,14 @@ class Hardal_Analytics_Settings {
 	 * @return void
 	 */
 	public static function field_tracking_domain() {
-		$settings = self::get();
+		$settings = self::$submitted + self::get();
 		$locked   = is_multisite() && ! current_user_can( 'unfiltered_html' );
 		if ( $locked ) {
 			echo '<div class="notice notice-warning inline"><p>' . esc_html( self::domain_notice() ) . '</p></div>';
 		}
-		echo '<input type="url" ' . ( $locked ? 'readonly="readonly" ' : '' ) . 'class="regular-text hardal-analytics-field" id="hardal-analytics-tracking-domain" name="' . esc_attr( self::OPTION ) . '[tracking_domain]" value="' . esc_attr( $settings['tracking_domain'] ) . '" placeholder="' . esc_attr( 'https://analytics.example.com' ) . '" spellcheck="false" autocapitalize="off" autocomplete="off" required="required" aria-describedby="hardal-analytics-tracking-domain-description" />';
+		echo '<input type="text" inputmode="url" ' . ( $locked ? 'readonly="readonly" ' : '' ) . 'class="regular-text hardal-analytics-field" id="hardal-analytics-tracking-domain" name="' . esc_attr( self::OPTION ) . '[tracking_domain]" value="' . esc_attr( $settings['tracking_domain'] ) . '" placeholder="' . esc_attr( 'https://analytics.example.com' ) . '" spellcheck="false" autocapitalize="off" autocomplete="off" required="required" aria-describedby="hardal-analytics-tracking-domain-description" />';
 		echo '<p class="description" id="hardal-analytics-tracking-domain-description">';
-		echo esc_html__( 'HTTPS origin only, for example https://analytics.example.com. http://, a trailing slash, and a path are normalized. Other schemes, invalid hosts, query strings, and fragments are rejected.', 'hardal-analytics' );
+		echo esc_html__( 'Enter a domain such as analytics.example.com. We use HTTPS and remove any path. Leave out usernames, passwords, query strings and fragments.', 'hardal-analytics' );
 		echo '</p>';
 	}
 
@@ -393,7 +432,7 @@ class Hardal_Analytics_Settings {
 			'auto_track',
 			'hardal-analytics-auto-track',
 			__( 'Collect the initial page view, scroll milestones, and outbound clicks.', 'hardal-analytics' ),
-			__( 'On sets data-auto-track="true". Off sets data-auto-track="false". The tracker treats a missing attribute as on, so the off position is sent explicitly.', 'hardal-analytics' )
+			__( 'Turn this off if another integration already tracks these actions.', 'hardal-analytics' )
 		);
 	}
 
@@ -408,8 +447,8 @@ class Hardal_Analytics_Settings {
 		self::render_switch(
 			'spa',
 			'hardal-analytics-spa',
-			__( 'Track History API and hash route changes.', 'hardal-analytics' ),
-			__( 'On sets data-spa="true". Off sets data-spa="false".', 'hardal-analytics' )
+			__( 'Count page views when visitors navigate without reloading the page.', 'hardal-analytics' ),
+			__( 'Useful for single-page sites that update the address as visitors browse.', 'hardal-analytics' )
 		);
 	}
 
@@ -438,7 +477,7 @@ class Hardal_Analytics_Settings {
 			'woocommerce_enabled',
 			'hardal-analytics-woocommerce-enabled',
 			__( 'Send the standard store events, including cart, checkout, purchase, login, and sign up.', 'hardal-analytics' ),
-			__( 'Events are sent on the public site after the tracker loads. WooCommerce marks each order when it serves the purchase details.', 'hardal-analytics' )
+			__( 'Turn this off to keep tracking visits and leads without sending store events.', 'hardal-analytics' )
 		);
 	}
 
@@ -453,8 +492,8 @@ class Hardal_Analytics_Settings {
 		self::render_switch(
 			'identify_opt_in',
 			'hardal-analytics-identify-enabled',
-			__( 'Call hrd.identify() for logged-in customers after consent is granted through WP statistics or Hardal.', 'hardal-analytics' ),
-			__( 'Identity is requested in a separate uncached request. It is not written into the page HTML, and it is not sent while consent is denied or unknown.', 'hardal-analytics' )
+			__( 'Identify signed-in customers only after they grant analytics consent.', 'hardal-analytics' ),
+			__( 'Hardal receives their WordPress user ID and, when available, email, first name, last name, phone, city, state, postcode and country.', 'hardal-analytics' )
 		);
 	}
 
@@ -475,7 +514,7 @@ class Hardal_Analytics_Settings {
 			'hardal-analytics-admin',
 			plugins_url( 'assets/css/admin.css', HARDAL_ANALYTICS_FILE ),
 			array(),
-			HARDAL_ANALYTICS_VERSION
+			HARDAL_ANALYTICS_VERSION . '-fields'
 		);
 	}
 
@@ -517,21 +556,21 @@ class Hardal_Analytics_Settings {
 		echo '</p><ul>';
 		echo '<li>' . esc_html(
 			$resolved['auto_track']
-			? __( 'Auto-track is on (data-auto-track="true").', 'hardal-analytics' )
-			: __( 'Auto-track is off (data-auto-track="false").', 'hardal-analytics' )
+			? __( 'Auto-track is on.', 'hardal-analytics' )
+			: __( 'Auto-track is off.', 'hardal-analytics' )
 		) . '</li>';
 		echo '<li>' . esc_html(
 			$resolved['spa']
-			? __( 'SPA tracking is on (data-spa="true").', 'hardal-analytics' )
-			: __( 'SPA tracking is off (data-spa="false").', 'hardal-analytics' )
+			? __( 'SPA tracking is on.', 'hardal-analytics' )
+			: __( 'SPA tracking is off.', 'hardal-analytics' )
 		) . '</li>';
 		if ( Hardal_Analytics_Consent::is_api_active() ) {
-			echo '<li>' . esc_html__( 'WP Consent API is active. The statistics category is applied in the browser with hrd.consent() and is not written into the page HTML.', 'hardal-analytics' ) . '</li>';
+			echo '<li>' . esc_html__( 'WP Consent API is active. Your consent banner must declare a consent type for saved statistics permissions to apply on later pages.', 'hardal-analytics' ) . '</li>';
 		} else {
-			echo '<li>' . esc_html__( 'WP Consent API is not active. Your banner can grant or withdraw analytics consent through hrd.consent().', 'hardal-analytics' ) . '</li>';
+			echo '<li>' . esc_html__( 'WP Consent API is not active. Your banner can share analytics consent directly with Hardal.', 'hardal-analytics' ) . '</li>';
 		}
 		if ( ! empty( $settings['woocommerce_enabled'] ) && class_exists( 'WooCommerce' ) ) {
-			echo '<li>' . esc_html__( 'WooCommerce events are on. Public product, cart, and checkout pages can send view_item, add_to_cart, begin_checkout, and purchase.', 'hardal-analytics' ) . '</li>';
+			echo '<li>' . esc_html__( 'WooCommerce events are on. Hardal tracks product views, cart activity, checkouts and purchases.', 'hardal-analytics' ) . '</li>';
 		} elseif ( ! empty( $settings['woocommerce_enabled'] ) ) {
 			echo '<li>' . esc_html__( 'Send WooCommerce events is on. Ecommerce events start when WooCommerce is active.', 'hardal-analytics' ) . '</li>';
 		} else {
@@ -629,7 +668,7 @@ class Hardal_Analytics_Settings {
 	 * @return void
 	 */
 	private static function render_identifier_field( $key, $id, $description ) {
-		$settings = self::get();
+		$settings = self::$submitted + self::get();
 		$value    = isset( $settings[ $key ] ) ? (string) $settings[ $key ] : '';
 
 		echo '<input type="text" class="regular-text hardal-analytics-field" id="' . esc_attr( $id ) . '" name="' . esc_attr( self::OPTION . '[' . $key . ']' ) . '" value="' . esc_attr( $value ) . '" maxlength="36" spellcheck="false" autocapitalize="off" autocomplete="off" required="required" pattern="' . esc_attr( Hardal_Analytics_Validator::UUID_PATTERN ) . '" aria-describedby="' . esc_attr( $id ) . '-description" />';
@@ -648,7 +687,7 @@ class Hardal_Analytics_Settings {
 	 * @return void
 	 */
 	private static function render_switch( $key, $id, $label, $description ) {
-		$settings = self::get();
+		$settings = self::$submitted + self::get();
 		$enabled  = ! empty( $settings[ $key ] );
 
 		echo '<label for="' . esc_attr( $id ) . '">';

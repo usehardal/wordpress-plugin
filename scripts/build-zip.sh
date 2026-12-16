@@ -37,7 +37,7 @@ rm -f "${root}/dist/hardal-analytics.zip"
 	zip -r -X -9 "${root}/dist/hardal-analytics.zip" "hardal-analytics"
 )
 
-if unzip -l "${root}/dist/hardal-analytics.zip" | grep -E 'tests/|composer|phpcs|README\.md|node_modules|/scripts/|\.git/'; then
+if unzip -Z1 "${root}/dist/hardal-analytics.zip" | grep -E 'tests/|composer|phpcs|README\.md|node_modules|/scripts/|\.git/'; then
 	echo "dist/hardal-analytics.zip contains development files" >&2
 	exit 1
 fi

@@ -46,17 +46,16 @@ hardal_test(
 );
 
 hardal_test(
-	'a legacy default-on setting cannot expose customer traits through a direct request',
+	'a legacy default-on setting cannot expose customer traits on login',
 	static function () {
 		$settings                     = hardal_test_ready_woo_settings();
 		$settings['identify_enabled'] = true;
 		hardal_test_set_option( $settings );
-		hardal_test_post();
 		$GLOBALS['hardal_test']['customer'] = 42;
-		$_REQUEST                          = array( 'identify' => '1' );
-		$module                            = new Hardal_Analytics_WooCommerce_Module();
-		$module->ajax_session();
-		hardal_assert_same( null, $GLOBALS['hardal_test']['json']['identify'] );
+		$module = new Hardal_Analytics_WooCommerce_Module();
+		$module->on_logged_in_cookie( '', 0, 0, 42, 'logged_in', wp_get_session_token() );
+		$module->on_login( '', (object) array( 'ID' => 42 ) );
+		hardal_assert_false( isset( hardal_test_page( $module )['identify'] ) );
 	}
 );
 
@@ -74,15 +73,18 @@ hardal_test(
 );
 
 hardal_test(
-	'an explicit opt-in enables the identify-only script attribute',
+	'an explicit opt-in renders identity once after login without commerce',
 	static function () {
 		$input = hardal_test_submission();
 		unset( $input['woocommerce_enabled'] );
 		hardal_test_set_option( Hardal_Analytics_Settings::sanitize( $input ) );
 		$module = new Hardal_Analytics_WooCommerce_Module();
-		$module->enqueue_script();
-		$attrs = apply_filters( 'wp_script_attributes', array( 'id' => $module::SCRIPT_HANDLE . '-js' ) );
-		hardal_assert_same( 'on', $attrs['data-hardal-identify'] );
+		$GLOBALS['hardal_test']['customer'] = 42;
+		hardal_assert_false( isset( hardal_test_page( $module )['identify'] ) );
+		$module->on_logged_in_cookie( '', 0, 0, 42, 'logged_in', wp_get_session_token() );
+		$module->on_login( '', (object) array( 'ID' => 42 ) );
+		hardal_assert_same( '42', hardal_test_page( $module )['identify']['userId'] );
+		hardal_assert_false( isset( hardal_test_page( $module )['identify'] ) );
 	}
 );
 
@@ -101,5 +103,23 @@ hardal_test(
 			array( Hardal_Analytics_Consent::HANDLE, Hardal_Analytics_Tracker::HANDLE ),
 			array_column( $GLOBALS['hardal_test']['enqueued_scripts'], 'handle' )
 		);
+	}
+);
+
+hardal_test(
+	'WordPress and WooCommerce registration share one pending sign-up for the new user',
+	static function () {
+		hardal_test_set_option( Hardal_Analytics_Settings::sanitize( hardal_test_submission() ) );
+		$module = new Hardal_Analytics_WooCommerce_Module();
+		$module->on_created_customer( 81 );
+		$module->on_created_customer( 81 );
+		hardal_assert_same( 1, count( $GLOBALS['hardal_test']['transients'] ) );
+		hardal_assert_false( isset( hardal_test_page( $module )['identify'] ) );
+		$GLOBALS['hardal_test']['customer'] = 81;
+		$module->on_logged_in_cookie( '', 0, 0, 81, 'logged_in', wp_get_session_token() );
+		$module->protect_page();
+		hardal_assert_true( $GLOBALS['hardal_test']['nocache'] );
+		hardal_assert_same( '81', hardal_test_page( $module )['identify']['userId'] );
+		hardal_assert_false( isset( hardal_test_page( $module )['identify'] ) );
 	}
 );

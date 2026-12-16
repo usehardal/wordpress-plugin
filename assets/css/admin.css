@@ -14,3 +14,9 @@
 .hardal-analytics-field {
 	font-family: Consolas, Monaco, monospace;
 }
+
+/* Leave room for long hostnames within the settings table cell. */
+#hardal-analytics-tracking-domain {
+	width: 100%;
+	max-width: 64ch;
+}
