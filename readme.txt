@@ -30,7 +30,7 @@ Auto-track and SPA tracking map to `data-auto-track` and `data-spa`. Both defaul
 
 With WP Consent API active, Hardal listens for changes to the `statistics` category. To honor a saved allow on later pages, your consent management platform (CMP) must declare a consent type (`optin` or `optout`) through WP Consent API. A live statistics `allow` event grants analytics consent. A statistics `deny` blocks identification even if the banner also grants Hardal consent. Generic `accepted: true` never grants consent. Without a statistics choice in the event, `accepted: false` withdraws consent.
 
-The plugin forwards WP choices to `hrd.consent("granted")` or `hrd.consent("denied")` when the async tracker is ready. The tracker can send its automatic page view before that call. Without a recorded choice the bridge sends no default, including on opt-out sites. A banner can call Hardal directly. The plugin never wraps tracker methods, so the tracker handles the timing of direct banner calls. A WP denial still blocks plugin identification.
+With WP Consent API active, the bridge starts the async tracker with the saved WP choice, so its first page view already carries it and a saved choice adds no extra event. Cached HTML contains no visitor decision. Later WP changes are forwarded to `hrd.consent("granted")` or `hrd.consent("denied")`. Without a recorded choice the bridge sends no default, including on opt-out sites. A banner can call Hardal directly. The plugin never wraps tracker methods, so the tracker handles the timing of direct banner calls. A WP denial still blocks plugin identification.
 
 The plugin writes no cookies, local storage or session storage. Up to 100 events wait in memory for the tracker.
 

@@ -13,8 +13,8 @@ function savedStatistics(value = 'allow') {
 	};
 }
 
-test('saved statistics denial uses the configured prefix through hrd.consent', () => {
-	const attrs = { 'src': '/tracker.js' };
+test('saved statistics denial uses the configured prefix before the first tracker event', () => {
+	const attrs = { 'data-hardal-src': '/tracker.js' };
 	const tag = {
 		getAttribute: key => attrs[key],
 		setAttribute: (key, value) => { attrs[key] = value; },
@@ -30,7 +30,8 @@ test('saved statistics denial uses the configured prefix through hrd.consent', (
 		hrd: { consent: value => calls.push(value) }
 	};
 	const bridge = mount(win, doc, createScheduler());
-	assert.equal(attrs['data-consent'], undefined);
+	assert.equal(attrs['data-consent'], 'denied');
+	assert.equal(attrs.src, '/tracker.js');
 	assert.deepEqual(calls, ['denied']);
 	doc.cookie = 'site_statistics=allow';
 	bridge.syncFromWp();
@@ -253,8 +254,8 @@ test('blocked cookie access fails closed and a delayed API can recover after the
 	assert.deepEqual(calls, ['granted']);
 });
 
-test('the bridge never modifies the async tracker', () => {
-	const attrs = { 'src': 'https://example.org/tracker.js', 'data-tenant-id': '550e8400-e29b-41d4-a716-446655440000' };
+test('the bridge applies the saved decision before inserting the async tracker', () => {
+	const attrs = { 'data-hardal-src': 'https://example.org/tracker.js', 'data-tenant-id': '550e8400-e29b-41d4-a716-446655440000' };
 	const tag = {
 		getAttribute: key => attrs[key],
 		setAttribute: (key, value) => { attrs[key] = value; },
@@ -263,7 +264,7 @@ test('the bridge never modifies the async tracker', () => {
 	const doc = { addEventListener() {}, querySelector: () => tag };
 	const win = { wp_consent_type: 'optin', ...savedStatistics() };
 	mount(win, doc, createScheduler());
-	assert.equal(attrs['data-consent'], undefined);
+	assert.equal(attrs['data-consent'], 'granted');
 	assert.equal(attrs.src, 'https://example.org/tracker.js');
 });
 
@@ -303,23 +304,37 @@ test('an undefined WP type requires a valid fallback before statistics can grant
 	assert.equal(bridge.granted(), false);
 });
 
-test('withdrawal during download is sent without changing the script', () => {
-	const attrs = { 'src': '/tracker.js' };
+test('withdrawal during download updates the activated script without reloading it', () => {
+	const attrs = { 'data-hardal-src': '/tracker.js' };
 	const writes = [];
 	const tag = {
 		getAttribute: key => attrs[key],
 		removeAttribute: key => { delete attrs[key]; },
 		setAttribute(key, value) { attrs[key] = value; writes.push(key); }
 	};
-	const doc = { addEventListener() {}, querySelector: () => attrs['src'] && tag };
-	const win = { wp_consent_type: 'optin', ...savedStatistics() };
-	const bridge = mount(win, doc, createScheduler());
+	const doc = { addEventListener() {}, querySelector: () => attrs['data-hardal-src'] && tag };
+	const bridge = mount({ wp_consent_type: 'optin', ...savedStatistics() }, doc, createScheduler());
+	assert.equal(attrs['data-consent'], 'granted');
 	bridge.onChange({ detail: { statistics: 'deny' } });
-	const decisions = [];
-	win.hrd = { consent: choice => decisions.push(choice) };
+	assert.equal(attrs['data-consent'], 'denied');
+	assert.equal(writes.filter(key => key === 'src').length, 1);
+});
+
+test('a tracker started with the saved choice gets no extra consent call', () => {
+	const attrs = { 'data-hardal-src': '/tracker.js' };
+	const tag = {
+		getAttribute: key => attrs[key],
+		setAttribute: (key, value) => { attrs[key] = value; },
+		removeAttribute: key => { delete attrs[key]; }
+	};
+	const doc = { addEventListener() {}, querySelector: () => tag };
+	const win = { wp_consent_type: 'optin', ...savedStatistics('deny') };
+	const bridge = mount(win, doc, createScheduler());
+	assert.equal(attrs['data-consent'], 'denied');
+	const calls = [];
+	win.hrd = { consent: value => calls.push(value), consentStatus: () => ({ data: { consent: attrs['data-consent'] } }) };
 	bridge.flush();
-	assert.deepEqual(decisions, ['denied']);
-	assert.deepEqual(writes, []);
+	assert.deepEqual(calls, []);
 });
 
 test('focus and returning to a visible tab apply a withdrawal made elsewhere', () => {
@@ -487,7 +502,7 @@ test('a native refusal observed during a grant survives its late response', asyn
 test('unknown consent loads the tracker without data-consent or a fallback call', () => {
 	for (const api of [undefined, () => null, () => undefined, () => { throw Error('blocked'); }]) {
 		const scheduler = createScheduler();
-		const attrs = { 'src': '/tracker.js' };
+		const attrs = { 'data-hardal-src': '/tracker.js' };
 		const tag = {
 			getAttribute: name => attrs[name],
 			setAttribute(name, value) { attrs[name] = value; },

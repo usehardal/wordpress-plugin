@@ -69,6 +69,29 @@
 		var lastCookie = null;
 		var eventDenied = false;
 		var waiting = false;
+		var tag;
+
+		// The tag has no src yet. Set the saved choice before the first page view.
+		function activate() {
+			if (settings.nativeOnly) {
+				return;
+			}
+			var doc = settings.document;
+			tag = tag || (doc && doc.querySelector && doc.querySelector('script[data-hardal-src]'));
+			if (!tag) {
+				return;
+			}
+			if (choice) {
+				tag.setAttribute('data-consent', choice);
+			} else {
+				tag.removeAttribute('data-consent');
+			}
+			var src = tag.getAttribute('data-hardal-src');
+			if (src) {
+				tag.removeAttribute('data-hardal-src');
+				tag.setAttribute('src', src);
+			}
+		}
 
 		function status() {
 			var tracker = win.hrd;
@@ -85,6 +108,7 @@
 			choice = next;
 			source = origin;
 			pending = false;
+			activate();
 		}
 
 		function watch(result, sent) {
@@ -235,7 +259,7 @@
 			}
 		}
 
-		return { granted: granted, syncFromWp: syncFromWp, onChange: onChange, flush: flush };
+		return { granted: granted, syncFromWp: syncFromWp, onChange: onChange, flush: flush, activate: activate };
 	}
 
 	function mount(win, doc, options) {
@@ -274,12 +298,16 @@
 				sync();
 			}
 		});
-		doc.addEventListener('DOMContentLoaded', sync);
+		doc.addEventListener('DOMContentLoaded', function () {
+			sync();
+			bridge.activate();
+		});
 		if (win.addEventListener) {
 			win.addEventListener('focus', sync);
 			win.addEventListener('pageshow', sync);
 		}
 		sync();
+		bridge.activate();
 		if (!resolved) {
 			poll(timers, sync, settings.maxApiAttempts || 100);
 		}
