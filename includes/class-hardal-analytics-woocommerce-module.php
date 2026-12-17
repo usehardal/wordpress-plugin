@@ -161,6 +161,7 @@ class Hardal_Analytics_WooCommerce_Module implements Hardal_Analytics_Module {
 		add_action( 'wc_ajax_hardal_analytics_item_list', array( $this, 'ajax_item_list' ) );
 		add_action( 'wc_ajax_hardal_analytics_session', array( $this, 'ajax_session' ) );
 		add_action( 'wc_ajax_hardal_analytics_purchase_sent', array( $this, 'ajax_purchase_sent' ) );
+		add_action( 'wc_ajax_hardal_analytics_paid_purchase', array( $this, 'ajax_paid_purchase' ) );
 	}
 
 	/**
@@ -333,6 +334,9 @@ class Hardal_Analytics_WooCommerce_Module implements Hardal_Analytics_Module {
 			if ( $payload ) {
 				// The page reports the order back once the tracker has taken the event.
 				$page['order'] = (int) $id;
+			} elseif ( $order && $order->has_status( 'pending' ) ) {
+				// The page asks for the purchase until the gateway confirms payment.
+				$page['pending_order'] = (int) $id;
 			}
 		} elseif ( isset( WC()->cart ) && is_cart() ) {
 			$event   = 'view_cart';
@@ -396,6 +400,20 @@ class Hardal_Analytics_WooCommerce_Module implements Hardal_Analytics_Module {
 			return $order;
 		}
 		return null;
+	}
+
+	/**
+	 * JSON purchase for an order shown as received once it is paid, else no event.
+	 *
+	 * Does not mark the order; the page reports it once the tracker takes it.
+	 */
+	public function ajax_paid_purchase() {
+		$payload = null;
+		if ( $this->private_request() && $this->endpoint_settings_allow() ) {
+			$order   = $this->viewable_order( $this->request_value( 'order_id' ), $this->request_value( 'key' ) );
+			$payload = $order ? Hardal_Analytics_WooCommerce_Items::purchase( $order ) : null;
+		}
+		$this->send_event( 'purchase', $payload );
 	}
 
 	/**

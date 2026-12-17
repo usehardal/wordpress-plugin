@@ -391,6 +391,63 @@ test('a purchase is reported sent only after hrd.track takes it, with the order 
 	assert.deepEqual(plain.requests, [], 'no rendered order, no report');
 });
 
+test('a pending order-received page asks for the purchase until it is paid, sends it once and reports it sent', async () => {
+	const purchase = { transaction_id: '123', items: [{ item_id: '42' }] };
+	const { win, doc, requests, tracked } = storefront({ pending_order: 123 });
+	const scheduler = createScheduler();
+	let paid = false;
+	const fetch = win.fetch;
+	win.fetch = async (url, options) => {
+		if (url.includes('hardal_analytics_paid_purchase')) {
+			requests.push(Object.assign(new URL(url), { options }));
+			return { success: true, data: paid ? { event: 'purchase', payload: purchase } : { event: null, payload: null } };
+		}
+		return fetch.call(win, url, options);
+	};
+	win.location = { pathname: '/checkout/order-received/123/', search: '?key=wc_order_a%2Bb' };
+	mount(win, doc, scheduler);
+	await settle();
+	assert.equal(requests.length, 1, 'asks once on load');
+	assert.equal(requests[0].search.includes('wc_order'), false);
+	assert.equal(requests[0].options.method, 'POST');
+	assert.equal(requests[0].options.body, 'order_id=123&key=wc_order_a%2Bb');
+	scheduler.tick();
+	await settle();
+	assert.equal(requests.length, 2);
+	assert.deepEqual(tracked, []);
+
+	paid = true;
+	scheduler.tick();
+	await settle();
+	assert.deepEqual(tracked, [['purchase', purchase]]);
+	assert.deepEqual(requests.slice(2).map(url => url.searchParams.get('wc-ajax')), ['hardal_analytics_paid_purchase', 'hardal_analytics_purchase_sent']);
+	assert.equal(requests[3].options.body, 'order_id=123&key=wc_order_a%2Bb');
+	scheduler.tick();
+	await settle();
+	assert.equal(requests.length, 4, 'stops asking once paid');
+	assert.equal(tracked.length, 1);
+});
+
+test('a pending order stops asking after the attempt cap and never asks without the order key', async () => {
+	const { win, doc, requests } = storefront({ pending_order: 123 });
+	const scheduler = createScheduler();
+	win.location = { pathname: '/checkout/order-received/123/', search: '?key=wc_order_abc' };
+	mount(win, doc, { ...scheduler, maxPaidAttempts: 3 });
+	await settle();
+	for (let i = 0; i < 5; i++) {
+		scheduler.tick();
+		await settle();
+	}
+	assert.equal(requests.filter(url => url.searchParams.get('wc-ajax') === 'hardal_analytics_paid_purchase').length, 3);
+	assert.equal(scheduler.size, 0);
+
+	const keyless = storefront({ pending_order: 123 });
+	keyless.win.location = { pathname: '/checkout/order-received/123/', search: '' };
+	mount(keyless.win, keyless.doc, createScheduler());
+	await settle();
+	assert.deepEqual(keyless.requests, []);
+});
+
 test('session is same-origin and private, and a stale tracker grant cannot override denial', async () => {
 	const { win, doc, emit, requests } = storefront({ identify: { userId: '42' } });
 	const ids = [];

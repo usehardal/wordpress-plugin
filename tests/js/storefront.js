@@ -51,7 +51,7 @@ function storefront(session = {}) {
 				for (const id of doc.ids || [1, 2, 9, 12, 42, 55, 56]) {
 					products[id] = { currency: 'USD', items: [{ item_id: String(id) }] };
 				}
-				return JSON.stringify({ nonce: 'fresh', identify: session.identify, events, products, order: session.order });
+				return JSON.stringify({ nonce: 'fresh', identify: session.identify, events, products, order: session.order, pending_order: session.pending_order });
 			}
 		},
 		body: {},

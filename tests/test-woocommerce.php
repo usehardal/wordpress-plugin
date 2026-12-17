@@ -1071,6 +1071,78 @@ hardal_test(
 );
 
 hardal_test(
+	'a pending order-received page asks for the purchase until the order is paid, with the order key only in the POST',
+	static function () {
+		hardal_test_set_option( hardal_test_ready_woo_settings() );
+		$module = new Hardal_Analytics_WooCommerce_Module();
+		$module->register_hooks( new Hardal_Analytics_Plugin() );
+		hardal_assert_true( in_array( 'wc_ajax_hardal_analytics_paid_purchase', array_column( $GLOBALS['hardal_test']['actions'], 'hook' ), true ) );
+		$order = new class() extends Hardal_Analytics_Test_Order {
+			public function get_customer_id() {
+				return 42;
+			}
+		};
+		$order->number = '100';
+		$order->key = 'order-key';
+		$order->status = 'pending';
+		$line = new Hardal_Analytics_Test_Line();
+		$line->product = new Hardal_Analytics_Test_Product();
+		$line->product->id = 42;
+		$line->total = 15;
+		$order->items = array( $line );
+		$GLOBALS['hardal_test']['orders'][100] = $order;
+		$GLOBALS['hardal_test']['customer'] = 42;
+		$_REQUEST = array( 'order_id' => '100', 'key' => 'order-key' );
+
+		$page = hardal_test_page( $module );
+		hardal_assert_same( array(), $page['events'] );
+		hardal_assert_same( 100, $page['pending_order'] );
+		hardal_assert_false( isset( $page['order'] ) );
+		hardal_assert_not_contains( 'order-key', wp_json_encode( $page ) );
+		foreach ( array( 'failed', 'cancelled' ) as $status ) {
+			$order->status = $status;
+			hardal_assert_false( isset( hardal_test_page( $module )['pending_order'] ), $status );
+		}
+		$order->status = 'pending';
+		$GLOBALS['hardal_test']['customer'] = 99;
+		hardal_assert_false( isset( hardal_test_page( $module )['pending_order'] ) );
+		$GLOBALS['hardal_test']['customer'] = 42;
+
+		$ask = static function ( array $fields ) use ( $module ) {
+			$_REQUEST = $fields;
+			$_POST    = $fields;
+			$module->ajax_paid_purchase();
+			$_REQUEST = array( 'order_id' => '100', 'key' => 'order-key' );
+			return $GLOBALS['hardal_test']['json'];
+		};
+		hardal_test_post();
+		$fields = array( 'order_id' => '100', 'key' => 'order-key' );
+		hardal_assert_same( null, $ask( $fields )['event'], 'still pending' );
+		$order->status = 'processing';
+		$_SERVER['HTTP_ORIGIN'] = 'https://other.example.org';
+		hardal_assert_same( null, $ask( $fields )['event'], 'other origin' );
+		$_SERVER['HTTP_ORIGIN'] = 'https://example.com';
+		$_SERVER['REQUEST_METHOD'] = 'GET';
+		hardal_assert_same( null, $ask( $fields )['event'], 'GET' );
+		$_SERVER['REQUEST_METHOD'] = 'POST';
+		hardal_assert_same( null, $ask( array( 'order_id' => '100', 'key' => 'wrong' ) )['event'], 'wrong key' );
+		$GLOBALS['hardal_test']['customer'] = 99;
+		hardal_assert_same( null, $ask( $fields )['event'], 'other customer' );
+		$GLOBALS['hardal_test']['customer'] = 42;
+		$GLOBALS['hardal_test']['nocache'] = false;
+		$paid = $ask( $fields );
+		hardal_assert_true( $GLOBALS['hardal_test']['nocache'] );
+		hardal_assert_same( 'purchase', $paid['event'] );
+		hardal_assert_same( '100', $paid['payload']['transaction_id'] );
+		hardal_assert_same( 15.0, $paid['payload']['value'] );
+		hardal_assert_same( 1, count( $paid['payload']['items'] ) );
+		hardal_assert_same( 0, $order->saved, 'answering does not mark the order sent' );
+		$order->meta['_hardal_purchase_tracked'] = '1';
+		hardal_assert_same( null, $ask( $fields )['event'], 'already sent' );
+	}
+);
+
+hardal_test(
 	'discounted cart changes use fractional unit values, current precision and no item coupons',
 	static function () {
 		hardal_test_set_option( hardal_test_ready_woo_settings() );
