@@ -4,7 +4,7 @@ Tags: analytics, statistics, consent, privacy, tracking
 Requires at least: 6.7
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.3.0
+Stable tag: 1.4.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -170,6 +170,11 @@ Deactivation removes the tracker tag on the next request. Settings remain. Delet
 
 == Changelog ==
 
+= 1.4.0 =
+* Send the customer phone as entered, so a leading `+` country code is kept.
+* Mark a purchase sent only after the tracker takes it. A blocked tracker or a page closed too early sends it on the next visit to the order-received page.
+* Send `purchase` for an order that is still pending payment when the order-received page opens, once it is paid within five minutes while the page is open.
+
 = 1.3.0 =
 * Track confirmed leads from Contact Form 7, WPForms, Gravity Forms and custom forms, with or without WooCommerce.
 * Default customer identification to off. Generic acceptance alone no longer grants analytics consent.
@@ -189,6 +194,9 @@ Deactivation removes the tracker tag on the next request. Settings remain. Delet
 * Initial release. Settings for tracking domain, tenant ID, source ID, auto-track, and SPA tracking. One public tracker tag. A WP Consent API statistics bridge that stays out of the HTML. Uninstall cleanup.
 
 == Upgrade Notice ==
+
+= 1.4.0 =
+Keeps the phone country code. A purchase the tracker missed is sent on the next visit to the order-received page, and a pending order is sent once paid within five minutes.
 
 = 1.3.0 =
 Tightens guest purchase access and fixes consent, cart and collection tracking. To identify customers, enable **Identify logged-in customers** again after upgrading from a default-on build.

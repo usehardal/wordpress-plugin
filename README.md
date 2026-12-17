@@ -12,7 +12,7 @@
 
 WordPress plugin that loads the Hardal web tracker, tracks successful lead forms and, when WooCommerce is active, sends Hardal's standard store events. Identification is off by default and requires visitor consent.
 
-Version 1.3.0. Plugin slug: `hardal-analytics`. License: GPL-2.0-or-later.
+Version 1.4.0. Plugin slug: `hardal-analytics`. License: GPL-2.0-or-later.
 
 [![License: GPL-2.0-or-later](https://img.shields.io/badge/License-GPL--2.0--or--later-blue.svg)](LICENSE)
 
