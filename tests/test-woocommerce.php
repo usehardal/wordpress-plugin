@@ -620,7 +620,7 @@ hardal_test(
 		hardal_test_set_option( hardal_test_ready_woo_settings() );
 		$module = new Hardal_Analytics_WooCommerce_Module();
 		$module->enqueue_script();
-		hardal_assert_same( '1.3.0', $GLOBALS['hardal_test']['enqueued_scripts'][0]['ver'] );
+		hardal_assert_same( '1.4.0', $GLOBALS['hardal_test']['enqueued_scripts'][0]['ver'] );
 		$other = array( 'id' => 'another-js' );
 		hardal_assert_same( $other, apply_filters( 'wp_script_attributes', $other ) );
 		$attrs = apply_filters( 'wp_script_attributes', array( 'id' => $module::SCRIPT_HANDLE . '-js' ) );

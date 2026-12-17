@@ -14,7 +14,7 @@ if ( ! defined( 'MINUTE_IN_SECONDS' ) ) {
 }
 
 if ( ! defined( 'HARDAL_ANALYTICS_VERSION' ) ) {
-	define( 'HARDAL_ANALYTICS_VERSION', '1.3.0' );
+	define( 'HARDAL_ANALYTICS_VERSION', '1.4.0' );
 }
 
 if ( ! defined( 'HARDAL_ANALYTICS_FILE' ) ) {

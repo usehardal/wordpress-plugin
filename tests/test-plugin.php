@@ -66,7 +66,7 @@ hardal_test(
 
 		$registered = $GLOBALS['hardal_test']['registered_scripts']['hardal-analytics-tracker'];
 		hardal_assert_same( 'https://analytics.example.com/tracker.js', $registered['src'] );
-		hardal_assert_same( '1.3.0', $registered['ver'] );
+		hardal_assert_same( '1.4.0', $registered['ver'] );
 		hardal_assert_false( $registered['in_footer'] );
 		hardal_assert_same( 'async', $GLOBALS['hardal_test']['script_data'][0]['value'] );
 
@@ -131,7 +131,7 @@ hardal_test(
 			if ( 'hardal-analytics-consent' === $script['handle'] ) {
 				hardal_assert_contains( 'assets/js/consent-bridge.js', $script['src'] );
 				hardal_assert_false( $script['in_footer'] );
-				hardal_assert_same( '1.3.0', $script['ver'] );
+				hardal_assert_same( '1.4.0', $script['ver'] );
 			}
 		}
 		hardal_assert_same(
@@ -222,8 +222,8 @@ hardal_test(
 		}
 		$main = file_get_contents( HARDAL_ANALYTICS_PATH . 'hardal-analytics.php' );
 		hardal_assert_not_contains( 'register_deactivation_hook', $main );
-		hardal_assert_contains( "define( 'HARDAL_ANALYTICS_VERSION', '1.3.0' )", $main );
-		hardal_assert_contains( 'Version:           1.3.0', $main );
+		hardal_assert_contains( "define( 'HARDAL_ANALYTICS_VERSION', '1.4.0' )", $main );
+		hardal_assert_contains( 'Version:           1.4.0', $main );
 		hardal_assert_contains( 'Requires at least: 6.7', $main );
 		hardal_assert_contains( 'Requires PHP:      7.4', $main );
 		hardal_assert_contains( 'GPL-2.0-or-later', $main );
