@@ -65,7 +65,7 @@ The plugin queues events until `tracker.js` loads, then calls `hrd.track(name, p
 | `begin_checkout` | Classic checkout and the Checkout block. `value` is the items total after discounts, excluding shipping and tax. `coupon` is set when a coupon is applied. |
 | `add_shipping_info` | A shipping method is chosen. `shipping_tier` is the method title without price or tax. |
 | `add_payment_info` | A payment method is chosen. `payment_type` uses the payment method title when available, otherwise the gateway ID. |
-| `purchase` | Order-received page, for processing, completed, or on-hold orders. `transaction_id` is the order number. `value` excludes shipping and tax. `tax` and `shipping` are separate. `shipping_tier` and `payment_type` use the order’s shipping and payment method titles. `coupon` is included when applied. |
+| `purchase` | Order-received page, for processing, completed, or on-hold orders. If the order is still pending payment, the open page checks every five seconds for up to five minutes and sends `purchase` once it is paid. `transaction_id` is the order number. `value` excludes shipping and tax. `tax` and `shipping` are separate. `shipping_tier` and `payment_type` use the order’s shipping and payment method titles. `coupon` is included when applied. |
 | `refund` | The plugin does not send refunds. Send them through the Hardal API. |
 | `login` | Once after a customer logs in. `method` is `WordPress`. |
 | `sign_up` | Once when registration creates an authenticated session. `method` is `WordPress`. |

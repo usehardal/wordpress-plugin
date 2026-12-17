@@ -567,6 +567,7 @@
 				}
 				queue.enqueue(entry.event, entry.payload, entry.event === 'purchase' ? purchaseSent(win, settings, page.order) : null);
 			});
+			watchPendingOrder(win, settings, queue, page.pending_order);
 			collectPage(doc, win, queue, settings);
 			if (win.jQuery && win.jQuery.fn) {
 				bindClassicCart(doc, win, queue);
@@ -601,15 +602,66 @@
 	 * POST body and survives the page closing.
 	 */
 	function purchaseSent(win, settings, order) {
-		var key = queryValue((win.location && win.location.search) || '', 'key');
-		if (!order || !key) {
+		var body = orderBody(win, order);
+		if (!body) {
 			return null;
 		}
 		return function () {
 			var url = wcAjaxUrl(settings.homeUrl, 'hardal_analytics_purchase_sent', {});
-			var body = 'order_id=' + encodeURIComponent(order) + '&key=' + encodeURIComponent(key);
 			requestJson(settings.fetch, url, function () {}, body, null, true);
 		};
+	}
+
+	/**
+	 * While an order shown as received still awaits payment, ask every five
+	 * seconds, for up to five minutes, whether it is paid, then send its
+	 * purchase once.
+	 */
+	function watchPendingOrder(win, settings, queue, order) {
+		var body = orderBody(win, order);
+		if (!body) {
+			return;
+		}
+		var timers = settings.setInterval ? settings : win;
+		var limit = settings.maxPaidAttempts || 60;
+		var attempts = 0;
+		var timer = null;
+		var paid = false;
+
+		function stop() {
+			if (timer !== null) {
+				timers.clearInterval(timer);
+				timer = null;
+			}
+		}
+
+		function ask() {
+			attempts++;
+			if (attempts >= limit) {
+				stop();
+			}
+			requestJson(settings.fetch, wcAjaxUrl(settings.homeUrl, 'hardal_analytics_paid_purchase', {}), function (data) {
+				if (paid || data.event !== 'purchase' || !data.payload) {
+					return;
+				}
+				paid = true;
+				stop();
+				queue.enqueue('purchase', data.payload, purchaseSent(win, settings, order));
+			}, body);
+		}
+
+		ask();
+		if (attempts < limit && timers.setInterval) {
+			timer = timers.setInterval(ask, 5000);
+		}
+	}
+
+	/**
+	 * Order ID and the key from the order-received URL, for a POST body only.
+	 */
+	function orderBody(win, order) {
+		var key = queryValue((win.location && win.location.search) || '', 'key');
+		return order && key ? 'order_id=' + encodeURIComponent(order) + '&key=' + encodeURIComponent(key) : '';
 	}
 
 	function collectionContext(root) {

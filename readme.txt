@@ -55,7 +55,7 @@ Lead tracking works on every public page with the tracker, even when WooCommerce
 * `begin_checkout` when classic checkout or the Checkout block opens. `value` is the cart items total after discounts, excluding shipping and tax. `coupon` is included when a coupon is applied.
 * `add_shipping_info` when a shipping method is chosen. `shipping_tier` is the method title without price or tax.
 * `add_payment_info` when a payment method is chosen. `payment_type` uses the payment method title when available, otherwise the gateway ID.
-* `purchase` on the order-received page, for processing, completed, and on-hold orders. `transaction_id` is the order number. `value` excludes shipping and tax. `tax` and `shipping` are separate. `shipping_tier` and `payment_type` use the order’s shipping and payment method titles. `coupon` is included when applied.
+* `purchase` on the order-received page, for processing, completed, and on-hold orders. If the order is still pending payment, the open page checks every five seconds for up to five minutes and sends `purchase` once it is paid. `transaction_id` is the order number. `value` excludes shipping and tax. `tax` and `shipping` are separate. `shipping_tier` and `payment_type` use the order’s shipping and payment method titles. `coupon` is included when applied.
 * `refund` — The plugin does not send refunds. Send them through the Hardal API.
 * `login` and `sign_up` once, with `method` set to `WordPress`, after a customer logs in or registers.
 
