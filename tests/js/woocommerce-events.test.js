@@ -355,6 +355,42 @@ test('the bounded event queue survives timeout, repeated mounting and a late tra
 	assert.deepEqual(requests, []);
 });
 
+test('a purchase is reported sent only after hrd.track takes it, with the order key in the POST body only', async () => {
+	const purchase = { event: 'purchase', payload: { transaction_id: '123', items: [{ item_id: '42' }] } };
+	const { win, doc, emit, requests, tracked } = storefront({ events: [purchase], order: 123 });
+	const scheduler = createScheduler();
+	delete win.hrd;
+	win.location = { pathname: '/checkout/order-received/123/', search: '?key=wc_order_a%2Bb' };
+	mount(win, doc, { ...scheduler, maxHrdAttempts: 1 });
+	scheduler.tick();
+	await settle();
+	assert.deepEqual(requests, [], 'a blocked tracker leaves the order unsent');
+
+	let fail = true;
+	win.hrd = { track: (...args) => { if (fail) throw Error('busy'); tracked.push(args); } };
+	emit('load', { target: button({ src: '/tracker.js' }) });
+	await settle();
+	assert.deepEqual(requests, [], 'a failed hand-over is not reported');
+	fail = false;
+	emit('load', { target: button({ src: '/tracker.js' }) });
+	await settle();
+	assert.deepEqual(tracked.map(([name]) => name), ['purchase']);
+	assert.equal(requests.length, 1);
+	assert.equal(requests[0].searchParams.get('wc-ajax'), 'hardal_analytics_purchase_sent');
+	assert.equal(requests[0].search.includes('wc_order'), false);
+	assert.equal(requests[0].options.method, 'POST');
+	assert.equal(requests[0].options.keepalive, true);
+	assert.equal(requests[0].options.headers['X-Hardal-Request'], '1');
+	assert.equal(requests[0].options.body, 'order_id=123&key=wc_order_a%2Bb');
+
+	const plain = storefront({ events: [purchase] });
+	plain.win.location = { pathname: '/checkout/order-received/123/', search: '?key=wc_order_abc' };
+	mount(plain.win, plain.doc);
+	await settle();
+	assert.deepEqual(plain.tracked.map(([name]) => name), ['purchase']);
+	assert.deepEqual(plain.requests, [], 'no rendered order, no report');
+});
+
 test('session is same-origin and private, and a stale tracker grant cannot override denial', async () => {
 	const { win, doc, emit, requests } = storefront({ identify: { userId: '42' } });
 	const ids = [];

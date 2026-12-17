@@ -49,12 +49,16 @@
 				callback();
 			}
 			while (queue.length) {
+				var entry = queue[0];
 				try {
-					win.hrd.track(queue[0].name, queue[0].payload);
+					win.hrd.track(entry.name, entry.payload);
 				} catch (err) {
 					return false;
 				}
 				queue.shift();
+				if (entry.sent) {
+					entry.sent();
+				}
 			}
 			return true;
 		}
@@ -77,15 +81,19 @@
 			}
 		}
 
-		function enqueue(name, payload) {
+		function enqueue(name, payload, sent) {
 			if (!name || !payload) {
 				return;
 			}
 			if (queue.length >= 100) {
-				// The order was already marked served when PHP rendered this event.
+				// Keep the purchase rendered first on the order-received page.
 				queue.splice(queue[0].name === 'purchase' ? 1 : 0, 1);
 			}
-			queue.push({ name: name, payload: payload });
+			var entry = { name: name, payload: payload };
+			if (sent) {
+				entry.sent = sent;
+			}
+			queue.push(entry);
 			pump();
 		}
 
@@ -211,7 +219,7 @@
 	 * Retrieve a payload with the visitor's own cookies. Mutations require a
 	 * same-origin POST. Never copy order keys into query strings or referrers.
 	 */
-	function requestJson(fetchImpl, url, done, body, failed) {
+	function requestJson(fetchImpl, url, done, body, failed, keepalive) {
 		if (typeof fetchImpl !== 'function') {
 			return;
 		}
@@ -229,6 +237,9 @@
 				'Content-Type': 'application/x-www-form-urlencoded',
 				'X-Hardal-Request': '1'
 			};
+			if (keepalive) {
+				options.keepalive = true;
+			}
 		}
 		var request;
 		try {
@@ -554,7 +565,7 @@
 				if (entry.event === 'begin_checkout') {
 					settings.checkout = entry.payload;
 				}
-				queue.enqueue(entry.event, entry.payload);
+				queue.enqueue(entry.event, entry.payload, entry.event === 'purchase' ? purchaseSent(win, settings, page.order) : null);
 			});
 			collectPage(doc, win, queue, settings);
 			if (win.jQuery && win.jQuery.fn) {
@@ -582,6 +593,23 @@
 			}
 		}, true);
 		return win.hardalAnalyticsWoo;
+	}
+
+	/**
+	 * Report a rendered purchase as sent once hrd.track has taken it, so the
+	 * order-received page sends it again until then. The order key stays in the
+	 * POST body and survives the page closing.
+	 */
+	function purchaseSent(win, settings, order) {
+		var key = queryValue((win.location && win.location.search) || '', 'key');
+		if (!order || !key) {
+			return null;
+		}
+		return function () {
+			var url = wcAjaxUrl(settings.homeUrl, 'hardal_analytics_purchase_sent', {});
+			var body = 'order_id=' + encodeURIComponent(order) + '&key=' + encodeURIComponent(key);
+			requestJson(settings.fetch, url, function () {}, body, null, true);
+		};
 	}
 
 	function collectionContext(root) {
