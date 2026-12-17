@@ -946,7 +946,7 @@ hardal_test(
 );
 
 hardal_test(
-	'purchase requires the key, owner, a confirmed status, valid items and a valid route before marking the payload served',
+	'purchase requires the key, owner, a confirmed status, valid items and a valid route, and rendering it marks nothing',
 	static function () {
 		hardal_test_set_option( hardal_test_ready_woo_settings() );
 		$module = new Hardal_Analytics_WooCommerce_Module();
@@ -996,9 +996,76 @@ hardal_test(
 		hardal_test_purchase_page( $module );
 		hardal_assert_same( 'purchase', $GLOBALS['hardal_test']['json']['event'] );
 		hardal_assert_not_contains( 'order-key', json_encode( $GLOBALS['hardal_test']['json'] ) );
+		hardal_assert_same( 0, $order->saved );
+	}
+);
+
+hardal_test(
+	'an order-received page resends purchase until the page reports it handed to the tracker, then never again',
+	static function () {
+		hardal_test_set_option( hardal_test_ready_woo_settings() );
+		$module = new Hardal_Analytics_WooCommerce_Module();
+		$module->register_hooks( new Hardal_Analytics_Plugin() );
+		hardal_assert_true( in_array( 'wc_ajax_hardal_analytics_purchase_sent', array_column( $GLOBALS['hardal_test']['actions'], 'hook' ), true ) );
+		$order = new class() extends Hardal_Analytics_Test_Order {
+			public function get_customer_id() {
+				return 42;
+			}
+		};
+		$order->number = '100';
+		$order->key = 'order-key';
+		$line = new Hardal_Analytics_Test_Line();
+		$line->product = new Hardal_Analytics_Test_Product();
+		$line->product->id = 42;
+		$line->total = 15;
+		$order->items = array( $line );
+		$GLOBALS['hardal_test']['orders'][100] = $order;
+		$GLOBALS['hardal_test']['customer'] = 42;
+		$_REQUEST = array( 'order_id' => '100', 'key' => 'order-key' );
+
+		// The first page closed before the tracker took the event: the next view sends it again.
+		foreach ( array( 1, 2 ) as $view ) {
+			$page = hardal_test_page( $module );
+			hardal_assert_same( 'purchase', $page['events'][0]['event'], (string) $view );
+			hardal_assert_same( 100, $page['order'] );
+			hardal_assert_not_contains( 'order-key', wp_json_encode( $page ) );
+		}
+		hardal_assert_same( '', $order->get_meta( '_hardal_purchase_tracked' ) );
+
+		$sent = static function ( array $fields ) use ( $module ) {
+			$_REQUEST = $fields;
+			$_POST    = $fields;
+			$module->ajax_purchase_sent();
+			$_REQUEST = array( 'order_id' => '100', 'key' => 'order-key' );
+		};
+		hardal_test_post();
+		$_SERVER['HTTP_ORIGIN'] = 'https://other.example.org';
+		$sent( array( 'order_id' => '100', 'key' => 'order-key' ) );
+		$_SERVER['HTTP_ORIGIN'] = 'https://example.com';
+		$_SERVER['REQUEST_METHOD'] = 'GET';
+		$sent( array( 'order_id' => '100', 'key' => 'order-key' ) );
+		$_SERVER['REQUEST_METHOD'] = 'POST';
+		foreach ( array( array( 'order_id' => '100', 'key' => 'wrong' ), array( 'order_id' => '100' ), array( 'order_id' => '0100', 'key' => 'order-key' ), array( 'key' => 'order-key' ) ) as $fields ) {
+			$sent( $fields );
+		}
+		$GLOBALS['hardal_test']['customer'] = 99;
+		$sent( array( 'order_id' => '100', 'key' => 'order-key' ) );
+		$GLOBALS['hardal_test']['customer'] = 42;
+		$order->status = 'pending';
+		$sent( array( 'order_id' => '100', 'key' => 'order-key' ) );
+		$order->status = 'processing';
+		hardal_assert_same( 0, $order->saved );
+		hardal_assert_same( 'purchase', hardal_test_page( $module )['events'][0]['event'] );
+
+		$GLOBALS['hardal_test']['nocache'] = false;
+		$sent( array( 'order_id' => '100', 'key' => 'order-key' ) );
+		hardal_assert_true( $GLOBALS['hardal_test']['nocache'] );
 		hardal_assert_same( '1', $order->get_meta( '_hardal_purchase_tracked' ) );
-		hardal_test_purchase_page( $module );
-		hardal_assert_same( null, $GLOBALS['hardal_test']['json']['event'] );
+		hardal_assert_same( 1, $order->saved );
+		$page = hardal_test_page( $module );
+		hardal_assert_same( array(), $page['events'] );
+		hardal_assert_false( isset( $page['order'] ) );
+		$sent( array( 'order_id' => '100', 'key' => 'order-key' ) );
 		hardal_assert_same( 1, $order->saved );
 	}
 );

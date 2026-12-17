@@ -127,7 +127,7 @@ After login or registration that starts a WordPress session, the plugin renders 
 ## Known limitations
 
 1. The tracker's automatic page URL, referrer and click data can include a WooCommerce order key or signed download links. The plugin does not rewrite URLs. A tracker fix is planned.
-2. A purchase can rarely be counted twice because the tracker has no delivery receipt. WooCommerce marks the order when it serves the payload, so closing the page before delivery can also lose the event.
+2. The order is marked sent only after the order-received page hands `purchase` to the tracker, so a page closed or blocked before that sends it again on the next visit to that page. A purchase can rarely be counted twice: the tracker has no delivery receipt, the page's report back to WordPress can fail after the hand-over, and two copies of the page open before either hands it over both send it.
 3. The plugin does not send refunds. Send them through the Hardal API.
 4. Fast navigation can interrupt `select_item` and `select_promotion`. The plugin does not delay navigation or replay clicks.
 5. Promotions need marked banners and impressions require IntersectionObserver. Wishlists need a confirmation event from the store.

@@ -209,7 +209,7 @@ class Hardal_Analytics_WooCommerce_Items {
 	/**
 	 * Purchase payload, or null when the order must not be tracked.
 	 *
-	 * Does not write order meta. Callers persist the dedupe flag after issuing the payload.
+	 * Does not write order meta. The dedupe flag is set once the page reports the purchase handed to the tracker.
 	 *
 	 * @since 1.1.0
 	 *

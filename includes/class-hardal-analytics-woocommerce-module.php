@@ -160,6 +160,7 @@ class Hardal_Analytics_WooCommerce_Module implements Hardal_Analytics_Module {
 		add_action( 'wc_ajax_hardal_analytics_begin_checkout', array( $this, 'ajax_begin_checkout' ) );
 		add_action( 'wc_ajax_hardal_analytics_item_list', array( $this, 'ajax_item_list' ) );
 		add_action( 'wc_ajax_hardal_analytics_session', array( $this, 'ajax_session' ) );
+		add_action( 'wc_ajax_hardal_analytics_purchase_sent', array( $this, 'ajax_purchase_sent' ) );
 	}
 
 	/**
@@ -326,7 +327,13 @@ class Hardal_Analytics_WooCommerce_Module implements Hardal_Analytics_Module {
 
 		if ( is_order_received_page() ) {
 			$event   = 'purchase';
-			$payload = $this->purchase();
+			$id      = get_query_var( 'order-received' );
+			$order   = $this->viewable_order( $id, $this->request_value( 'key' ) );
+			$payload = $order ? Hardal_Analytics_WooCommerce_Items::purchase( $order ) : null;
+			if ( $payload ) {
+				// The page reports the order back once the tracker has taken the event.
+				$page['order'] = (int) $id;
+			}
 		} elseif ( isset( WC()->cart ) && is_cart() ) {
 			$event   = 'view_cart';
 			$payload = Hardal_Analytics_WooCommerce_Items::view_cart( WC()->cart, $currency );
@@ -373,25 +380,37 @@ class Hardal_Analytics_WooCommerce_Module implements Hardal_Analytics_Module {
 	}
 
 	/**
-	 * Purchase on the canonical WooCommerce confirmation route.
+	 * Order the visitor may see, from its order-received ID and order key.
 	 *
-	 * @return array|null
+	 * @param mixed  $id  Order ID.
+	 * @param string $key Order key.
+	 * @return object|null
 	 */
-	private function purchase() {
-		$payload = null;
-		$id      = get_query_var( 'order-received' );
-		if ( is_scalar( $id ) && preg_match( '/^[1-9][0-9]*$/D', (string) $id ) ) {
-			$id    = (int) $id;
-			$key   = $this->request_value( 'key' );
-			$order = $id && $key ? wc_get_order( $id ) : null;
-			if ( Hardal_Analytics_WooCommerce_Items::order_key_matches( $order, $key ) && $this->can_view_order( $id, $order ) ) {
-				$payload = Hardal_Analytics_WooCommerce_Items::purchase( $order );
-				if ( $payload ) {
-					Hardal_Analytics_WooCommerce_Items::mark_purchase_served( $order );
-				}
+	private function viewable_order( $id, $key ) {
+		if ( ! is_scalar( $id ) || ! preg_match( '/^[1-9][0-9]*$/D', (string) $id ) || '' === $key ) {
+			return null;
+		}
+		$id    = (int) $id;
+		$order = wc_get_order( $id );
+		if ( Hardal_Analytics_WooCommerce_Items::order_key_matches( $order, $key ) && $this->can_view_order( $id, $order ) ) {
+			return $order;
+		}
+		return null;
+	}
+
+	/**
+	 * Mark a purchase sent once the order-received page has handed it to the tracker.
+	 *
+	 * Until then every view of that page sends the purchase again.
+	 */
+	public function ajax_purchase_sent() {
+		if ( $this->private_request() && $this->endpoint_settings_allow() ) {
+			$order = $this->viewable_order( $this->request_value( 'order_id' ), $this->request_value( 'key' ) );
+			if ( $order && Hardal_Analytics_WooCommerce_Items::should_track_purchase( $order ) ) {
+				Hardal_Analytics_WooCommerce_Items::mark_purchase_served( $order );
 			}
 		}
-		return $payload;
+		wp_send_json_success( array() );
 	}
 
 	/**
