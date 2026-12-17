@@ -120,7 +120,7 @@ The plugin writes no cookies, local storage or session storage. Up to 100 events
 - On multisite, only current site members qualify. Shared billing metadata is omitted.
 - Traits are the non-empty values among `email`, `firstName`, `lastName`, `phone`, `city`, `state`, `zip`, and `country`.
 - The tracker must report `hrd.consentStatus().data.consent === "granted"`. The consent bridge must also confirm the grant.
-- Phone numbers are sent as numbers when they can be normalized.
+- Phone numbers are sent as entered, so a leading `+` country code is kept.
 
 After login or registration that starts a WordPress session, the plugin renders the account data once on the next public page in that session within five minutes. This also works without WooCommerce. A registration can wait up to five minutes for an authenticated session. If the user signs in later, only the login qualifies. With identification enabled, traits are present in that private HTML before the browser checks consent. The plugin calls `hrd.identify` at most once if analytics consent is granted on that page, including a later grant on the same page. Other page views and cart updates never trigger identification.
 
