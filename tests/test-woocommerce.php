@@ -1036,7 +1036,7 @@ hardal_test(
 );
 
 hardal_test(
-	'variation identity uses the raw SKU, variable parents use the minimum price, and phone is numeric',
+	'variation identity uses the raw SKU, variable parents use the minimum price, and phone keeps its country code',
 	static function () {
 		$product = new class() extends Hardal_Analytics_Test_Product {
 			public function get_sku( $context = 'view' ) {
@@ -1054,8 +1054,9 @@ hardal_test(
 		$GLOBALS['hardal_test']['products'][43] = new Hardal_Analytics_Test_Product();
 		hardal_assert_same( 12.75, Hardal_Analytics_WooCommerce_Items::view_item( $product, 'USD' )['value'] );
 		$identity = Hardal_Analytics_WooCommerce_Items::identity( 42, array( 'phone' => '+1 (415) 555-1234' ) );
-		hardal_assert_same( 14155551234.0, (float) $identity['traits']['phone'] );
-		hardal_assert_true( is_int( $identity['traits']['phone'] ) || is_float( $identity['traits']['phone'] ) );
+		hardal_assert_same( '+1 (415) 555-1234', $identity['traits']['phone'] );
+		$identity = Hardal_Analytics_WooCommerce_Items::identity( 42, array( 'phone' => '  0532 123 45 67 ' ) );
+		hardal_assert_same( '0532 123 45 67', $identity['traits']['phone'] );
 	}
 );
 

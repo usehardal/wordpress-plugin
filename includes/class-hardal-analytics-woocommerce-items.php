@@ -191,12 +191,8 @@ class Hardal_Analytics_WooCommerce_Items {
 				continue;
 			}
 			$value = sanitize_text_field( (string) $traits[ $key ] );
-			if ( 'phone' === $key ) {
-				$digits = preg_replace( '/[\s().+-]/', '', $value );
-				if ( is_string( $digits ) && preg_match( '/^[0-9]{1,15}$/D', $digits ) ) {
-					$clean[ $key ] = (float) $digits;
-				}
-			} elseif ( '' !== $value ) {
+			// Phone stays as entered: Hardal reads the country code from a leading + or 00.
+			if ( '' !== $value ) {
 				$clean[ $key ] = $value;
 			}
 		}
