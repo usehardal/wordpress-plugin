@@ -1,7 +1,6 @@
 <?php
 /**
  * Plugin Name:       Hardal Analytics
- * Plugin URI:        https://usehardal.com
  * Description:       Adds the Hardal tracker to public pages and honors the WP Consent API statistics category.
  * Version:           1.4.0
  * Requires at least: 6.7
