@@ -761,12 +761,12 @@ class Hardal_Analytics_WooCommerce_Module implements Hardal_Analytics_Module {
 	/**
 	 * Only offer a replacement nonce to a same-origin POST.
 	 *
-	 * @param array $empty Empty response for requests that fail the origin or method check.
+	 * @param array $fallback Empty response for requests that fail the origin or method check.
 	 * @return bool
 	 */
-	private function verify_private_request( array $empty ) {
+	private function verify_private_request( array $fallback ) {
 		if ( ! $this->private_request() ) {
-			wp_send_json_success( $empty );
+			wp_send_json_success( $fallback );
 			return false;
 		}
 		if ( ! $this->valid_nonce() ) {
