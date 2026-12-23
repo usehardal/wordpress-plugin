@@ -63,7 +63,7 @@ class Hardal_Analytics_WooCommerce_Module implements Hardal_Analytics_Module {
 	private $deferred = array();
 
 	/**
-	 * Session indexes issued during this login request.
+	 * Account indexes for users issued a login cookie during this request.
 	 *
 	 * @var array
 	 */
@@ -306,7 +306,7 @@ class Hardal_Analytics_WooCommerce_Module implements Hardal_Analytics_Module {
 		$page = array( 'events' => array() );
 		$user = get_current_user_id();
 		if ( $user && ( $commerce || $identify ) ) {
-			$key     = self::account_index( $user, wp_get_session_token() );
+			$key     = self::account_index( $user );
 			$account = get_transient( $key );
 			if ( $account && delete_transient( $key ) ) {
 				if ( $identify ) {
@@ -644,8 +644,8 @@ class Hardal_Analytics_WooCommerce_Module implements Hardal_Analytics_Module {
 	 * @return string
 	 */
 	private function cart_index() {
-		$customer = WC()->session->get_customer_id();
-		return $customer ? 'hardal_analytics_cart_' . hash( 'sha256', get_current_blog_id() . ':' . $customer . ':' . wp_get_session_token() ) : '';
+		$customer = isset( WC()->session ) ? WC()->session->get_customer_id() : '';
+		return $customer ? 'hardal_analytics_cart_' . hash( 'sha256', get_current_blog_id() . ':' . $customer ) : '';
 	}
 
 	/**
@@ -761,13 +761,13 @@ class Hardal_Analytics_WooCommerce_Module implements Hardal_Analytics_Module {
 	}
 
 	/**
-	 * Read and clear changes for this browser session.
+	 * Read and clear changes for this WooCommerce session.
 	 *
 	 * @return array
 	 */
 	private function take_events() {
 		$events  = array();
-		$key     = isset( WC()->session ) ? $this->cart_index() : '';
+		$key     = $this->cart_index();
 		$changes = $key ? get_transient( $key ) : false;
 		if ( $changes && delete_transient( $key ) ) {
 			foreach ( $changes as $change ) {
@@ -781,14 +781,13 @@ class Hardal_Analytics_WooCommerce_Module implements Hardal_Analytics_Module {
 	}
 
 	/**
-	 * Build the account event index for this site and session.
+	 * Build the account event index for this site and user.
 	 *
-	 * @param int    $user_id User ID.
-	 * @param string $token   Authentication session.
-	 * @return string Site- and session-specific lookup key.
+	 * @param int $user_id User ID.
+	 * @return string Site- and user-specific lookup key.
 	 */
-	private static function account_index( $user_id, $token ) {
-		return 'hardal_analytics_account_' . hash( 'sha256', get_current_blog_id() . ':' . $user_id . ':' . $token );
+	private static function account_index( $user_id ) {
+		return 'hardal_analytics_account_' . hash( 'sha256', get_current_blog_id() . ':' . $user_id );
 	}
 
 	/**
@@ -803,7 +802,7 @@ class Hardal_Analytics_WooCommerce_Module implements Hardal_Analytics_Module {
 	}
 
 	/**
-	 * Queue an account event for the newly issued session.
+	 * Queue an account event after a login cookie has been issued.
 	 *
 	 * @param int    $user_id User ID.
 	 * @param string $name    Account event.
@@ -826,21 +825,15 @@ class Hardal_Analytics_WooCommerce_Module implements Hardal_Analytics_Module {
 	}
 
 	/**
-	 * The wp_login hook still sees the incoming cookie. Bind events to the newly
-	 * issued session instead. WooCommerce creates the customer first.
+	 * Record the user receiving a login cookie and queue any pending registration.
 	 *
 	 * @param string $cookie     Unused.
 	 * @param int    $expire     Unused.
 	 * @param int    $expiration Unused.
 	 * @param int    $user_id    User ID.
-	 * @param string $scheme     Unused.
-	 * @param string $token      New session.
 	 */
-	public static function on_logged_in_cookie( $cookie, $expire, $expiration, $user_id, $scheme, $token ) {
-		if ( ! $token ) {
-			return;
-		}
-		self::$issued_sessions[ $user_id ] = self::account_index( $user_id, $token );
+	public static function on_logged_in_cookie( $cookie, $expire, $expiration, $user_id ) {
+		self::$issued_sessions[ $user_id ] = self::account_index( $user_id );
 		$registration                      = self::REGISTRATION_PREFIX . $user_id;
 		if ( get_transient( $registration ) && delete_transient( $registration ) ) {
 			self::record_account( $user_id, 'sign_up' );
@@ -980,7 +973,7 @@ class Hardal_Analytics_WooCommerce_Module implements Hardal_Analytics_Module {
 
 add_action( 'before_woocommerce_init', array( 'Hardal_Analytics_WooCommerce_Module', 'declare_compatibility' ) );
 add_action( 'hardal_analytics_register_modules', array( 'Hardal_Analytics_WooCommerce_Module', 'register_with_plugin' ) );
-add_action( 'set_logged_in_cookie', array( 'Hardal_Analytics_WooCommerce_Module', 'on_logged_in_cookie' ), 10, 6 );
+add_action( 'set_logged_in_cookie', array( 'Hardal_Analytics_WooCommerce_Module', 'on_logged_in_cookie' ), 10, 4 );
 add_action( 'wp_login', array( 'Hardal_Analytics_WooCommerce_Module', 'on_login' ), 10, 2 );
 add_action( 'user_register', array( 'Hardal_Analytics_WooCommerce_Module', 'on_created_customer' ) );
 add_action( 'woocommerce_created_customer', array( 'Hardal_Analytics_WooCommerce_Module', 'on_created_customer' ) );

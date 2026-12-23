@@ -665,6 +665,7 @@ function set_transient( $key, $value, $ttl ) {
 }
 
 function get_transient( $key ) {
+	$GLOBALS['hardal_test']['transient_reads'][] = $key;
 	return $GLOBALS['hardal_test']['transients'][ $key ] ?? false;
 }
 
@@ -725,6 +726,8 @@ hardal_test(
 		$module->ajax_session();
 		hardal_assert_same( array(), $GLOBALS['hardal_test']['json']['events'] );
 		do_action( 'woocommerce_remove_cart_item', 'key', $cart );
+		$key = 'hardal_analytics_cart_' . hash( 'sha256', '1:' . $session->get_customer_id() );
+		hardal_assert_same( array( $key ), array_keys( $GLOBALS['hardal_test']['transients'] ) );
 		$cart->lines = array();
 		WC()->session = new Hardal_Test_Woo_Session();
 		$module->ajax_session();
@@ -739,6 +742,33 @@ hardal_test(
 		$cart->lines = array();
 		$module->ajax_session();
 		hardal_assert_same( array( $expected ), $GLOBALS['hardal_test']['json']['events'] );
+	}
+);
+
+hardal_test(
+	'cart changes need a WooCommerce session and a nonempty customer ID even for deferred edits',
+	static function () {
+		hardal_test_post();
+		hardal_test_set_option( hardal_test_ready_woo_settings() );
+		$module = new Hardal_Analytics_WooCommerce_Module();
+		$cart = new Hardal_Analytics_Test_Cart();
+		$product = new Hardal_Analytics_Test_Product();
+		$product->id = 42;
+		$cart->lines['line'] = array( 'data' => $product, 'quantity' => 2 );
+		$GLOBALS['hardal_test']['woocommerce'] = (object) array( 'cart' => $cart );
+		$empty = new class() extends Hardal_Test_Woo_Session {
+			public function get_customer_id() { return ''; }
+		};
+		foreach ( array( null, $empty ) as $session ) {
+			WC()->session = new Hardal_Test_Woo_Session();
+			$module->capture_quantity_edit( 'line', 2, 1, $cart );
+			WC()->session = $session;
+			$module->capture_deferred( $cart );
+			$module->ajax_session();
+			hardal_assert_same( array(), $GLOBALS['hardal_test']['json']['events'] );
+			hardal_assert_true( empty( $GLOBALS['hardal_test']['transient_reads'] ) );
+			hardal_assert_true( empty( $GLOBALS['hardal_test']['transients'] ) );
+		}
 	}
 );
 
@@ -898,10 +928,6 @@ function get_user_meta( $id, $key, $single ) {
 	return $GLOBALS['hardal_test']['user_meta'][ $id ][ $key ] ?? '';
 }
 
-function wp_get_session_token() {
-	return $GLOBALS['hardal_test']['auth'] ?? 'test-session';
-}
-
 function wc_get_order( $id ) {
 	return $GLOBALS['hardal_test']['orders'][ $id ] ?? false;
 }
@@ -913,7 +939,7 @@ hardal_test(
 		$module = new Hardal_Analytics_WooCommerce_Module();
 		$GLOBALS['hardal_test']['customer'] = 42;
 		$module->on_created_customer( 42 );
-		$module->on_logged_in_cookie( '', 0, 0, 42, 'logged_in', wp_get_session_token() );
+		$module->on_logged_in_cookie( '', 0, 0, 42 );
 		$module->on_login( 'buyer', (object) array( 'ID' => 42 ) );
 		$_REQUEST = array( 'identify' => '1', 'user_id' => '99' );
 		foreach ( array( 'REQUEST_METHOD' => 'GET', 'HTTP_ORIGIN' => 'https://other.example.org', 'HTTP_X_HARDAL_REQUEST' => '' ) as $field => $bad ) {
@@ -1522,22 +1548,45 @@ hardal_test(
 );
 
 hardal_test(
-	'account deliveries belong to the newly issued authentication session and are consumed only once',
+	'only the same user on the same site can consume a pending login and only once',
 	static function () {
 		hardal_test_post();
 		hardal_test_set_option( hardal_test_ready_woo_settings() );
 		$module = new Hardal_Analytics_WooCommerce_Module();
-		$GLOBALS['hardal_test']['customer'] = 53;
 		$_REQUEST = array();
-		foreach ( array( 'first', 'second', 'second' ) as $session ) {
-			$module->on_logged_in_cookie( '', 0, 0, 53, 'logged_in', $session );
+		$module->on_login( '', (object) array( 'ID' => 53 ) );
+		hardal_assert_true( empty( $GLOBALS['hardal_test']['transients'] ) );
+		for ( $i = 0; $i < 3; $i++ ) {
+			$module->on_logged_in_cookie( '', 0, 0, 53 );
 			$module->on_login( '', (object) array( 'ID' => 53 ) );
 		}
-		$GLOBALS['hardal_test']['auth'] = 'other';
+		$key = 'hardal_analytics_account_' . hash( 'sha256', '1:53' );
+		hardal_assert_same( array( $key => 300 ), $GLOBALS['hardal_test']['ttl'] );
 		hardal_assert_same( array(), hardal_test_page( $module )['events'] );
-		$GLOBALS['hardal_test']['auth'] = 'second';
+		$GLOBALS['hardal_test']['customer'] = 54;
+		hardal_assert_same( array(), hardal_test_page( $module )['events'] );
+		$GLOBALS['hardal_test']['customer'] = 53;
+		$GLOBALS['hardal_test']['site'] = 2;
+		hardal_assert_same( array(), hardal_test_page( $module )['events'] );
+		$GLOBALS['hardal_test']['site'] = 1;
 		$events = hardal_test_page( $module )['events'];
 		hardal_assert_same( array( 'login' ), array_column( $events, 'event' ) );
+		hardal_assert_false( get_transient( $key ) );
+		hardal_assert_same( array(), hardal_test_page( $module )['events'] );
+	}
+);
+
+hardal_test(
+	'registration waits for authentication and delivers sign_up once without a login hook',
+	static function () {
+		hardal_test_set_option( hardal_test_ready_woo_settings() );
+		$module = new Hardal_Analytics_WooCommerce_Module();
+		$module->on_created_customer( 55 );
+		hardal_assert_same( array( 300 ), array_values( $GLOBALS['hardal_test']['ttl'] ) );
+		hardal_assert_same( array(), hardal_test_page( $module )['events'] );
+		$module->on_logged_in_cookie( '', 0, 0, 55 );
+		$GLOBALS['hardal_test']['customer'] = 55;
+		hardal_assert_same( array( 'sign_up' ), array_column( hardal_test_page( $module )['events'], 'event' ) );
 		hardal_assert_same( array(), hardal_test_page( $module )['events'] );
 	}
 );
@@ -1621,7 +1670,7 @@ hardal_test(
 		$GLOBALS['hardal_test']['customer'] = 42;
 		$module = new Hardal_Analytics_WooCommerce_Module();
 		$module->on_created_customer( 42 );
-		$module->on_logged_in_cookie( '', 0, 0, 42, 'logged_in', wp_get_session_token() );
+		$module->on_logged_in_cookie( '', 0, 0, 42 );
 		$module->on_login( 'buyer', (object) array( 'ID' => 42 ) );
 		$events = hardal_test_page( $module )['events'];
 		hardal_assert_same( 'sign_up', $events[0]['event'] );
@@ -1672,7 +1721,7 @@ hardal_test(
 		hardal_test_post();
 		$module = new Hardal_Analytics_WooCommerce_Module();
 		$GLOBALS['hardal_test']['customer'] = 42;
-		$module->on_logged_in_cookie( '', 0, 0, 42, 'logged_in', wp_get_session_token() );
+		$module->on_logged_in_cookie( '', 0, 0, 42 );
 		$module->on_login( 'buyer', (object) array( 'ID' => 42 ) );
 		$_REQUEST = array( 'identify' => '1' );
 		$_POST['nonce'] = 'expired';
@@ -1730,7 +1779,7 @@ hardal_test(
 		hardal_assert_same( null, WC()->session->get( 'hardal_changes' ) );
 		hardal_assert_true( empty( $GLOBALS['hardal_test']['transients'] ) );
 		$module->on_created_customer( 42 );
-		$module->on_logged_in_cookie( '', 0, 0, 42, 'logged_in', wp_get_session_token() );
+		$module->on_logged_in_cookie( '', 0, 0, 42 );
 		$page = hardal_test_page( $module );
 		hardal_assert_same( '42', $page['identify']['userId'] );
 		hardal_assert_same( array(), $page['events'] );
