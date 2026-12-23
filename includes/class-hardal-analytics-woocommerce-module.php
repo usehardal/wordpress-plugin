@@ -27,6 +27,14 @@ class Hardal_Analytics_WooCommerce_Module implements Hardal_Analytics_Module {
 	const SCRIPT_HANDLE = 'hardal-analytics-woocommerce';
 
 	/**
+	 * Empty response for private event requests from an untrusted origin or method.
+	 */
+	private const EMPTY_EVENT = array(
+		'event'   => null,
+		'payload' => null,
+	);
+
+	/**
 	 * Catalog data shared by page rendering and interactive lookups.
 	 *
 	 * @var Hardal_Analytics_WooCommerce_Products
@@ -376,8 +384,11 @@ class Hardal_Analytics_WooCommerce_Module implements Hardal_Analytics_Module {
 	 * @return void
 	 */
 	public function ajax_begin_checkout() {
+		if ( ! $this->verify_private_request( self::EMPTY_EVENT ) ) {
+			return;
+		}
 		$payload = null;
-		if ( $this->private_request() && $this->endpoint_settings_allow() && isset( WC()->cart ) ) {
+		if ( $this->endpoint_settings_allow() && isset( WC()->cart ) ) {
 			$payload = Hardal_Analytics_WooCommerce_Items::begin_checkout( WC()->cart, Hardal_Analytics_WooCommerce_Items::store_currency() );
 		}
 		$this->send_event( 'begin_checkout', $payload );
@@ -408,8 +419,11 @@ class Hardal_Analytics_WooCommerce_Module implements Hardal_Analytics_Module {
 	 * Does not mark the order; the page reports it once the tracker takes it.
 	 */
 	public function ajax_paid_purchase() {
+		if ( ! $this->verify_private_request( self::EMPTY_EVENT ) ) {
+			return;
+		}
 		$payload = null;
-		if ( $this->private_request() && $this->endpoint_settings_allow() ) {
+		if ( $this->endpoint_settings_allow() ) {
 			$order   = $this->viewable_order( $this->request_value( 'order_id' ), $this->request_value( 'key' ) );
 			$payload = $order ? Hardal_Analytics_WooCommerce_Items::purchase( $order ) : null;
 		}
@@ -422,7 +436,10 @@ class Hardal_Analytics_WooCommerce_Module implements Hardal_Analytics_Module {
 	 * Until then every view of that page sends the purchase again.
 	 */
 	public function ajax_purchase_sent() {
-		if ( $this->private_request() && $this->endpoint_settings_allow() ) {
+		if ( ! $this->verify_private_request( array() ) ) {
+			return;
+		}
+		if ( $this->endpoint_settings_allow() ) {
 			$order = $this->viewable_order( $this->request_value( 'order_id' ), $this->request_value( 'key' ) );
 			if ( $order && Hardal_Analytics_WooCommerce_Items::should_track_purchase( $order ) ) {
 				Hardal_Analytics_WooCommerce_Items::mark_purchase_served( $order );
@@ -714,7 +731,7 @@ class Hardal_Analytics_WooCommerce_Module implements Hardal_Analytics_Module {
 	}
 
 	/**
-	 * Require a nonce before consuming cart changes.
+	 * Verify the posted WooCommerce nonce.
 	 *
 	 * @return bool
 	 */
@@ -742,20 +759,40 @@ class Hardal_Analytics_WooCommerce_Module implements Hardal_Analytics_Module {
 	}
 
 	/**
+	 * Only offer a replacement nonce to a same-origin POST.
+	 *
+	 * @param array $empty Empty response for requests that fail the origin or method check.
+	 * @return bool
+	 */
+	private function verify_private_request( array $empty ) {
+		if ( ! $this->private_request() ) {
+			wp_send_json_success( $empty );
+			return false;
+		}
+		if ( ! $this->valid_nonce() ) {
+			wp_send_json_error(
+				array(
+					'events' => array(),
+					'code'   => 'invalid_nonce',
+					'nonce'  => wp_create_nonce( 'hardal_analytics_woocommerce' ),
+				),
+				403
+			);
+			return false;
+		}
+		return true;
+	}
+
+	/**
 	 * Return confirmed cart changes after a store interaction.
 	 */
 	public function ajax_session() {
 		$result = array( 'events' => array() );
-		if ( $this->private_request() ) {
-			if ( ! $this->valid_nonce() ) {
-				$result['code']  = 'invalid_nonce';
-				$result['nonce'] = wp_create_nonce( 'hardal_analytics_woocommerce' );
-				wp_send_json_error( $result, 403 );
-				return;
-			}
-			if ( $this->endpoint_settings_allow() ) {
-				$result['events'] = $this->take_events();
-			}
+		if ( ! $this->verify_private_request( $result ) ) {
+			return;
+		}
+		if ( $this->endpoint_settings_allow() ) {
+			$result['events'] = $this->take_events();
 		}
 		wp_send_json_success( $result );
 	}

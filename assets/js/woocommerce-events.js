@@ -261,6 +261,32 @@
 		});
 	}
 
+	// Private requests share the page nonce, including replacements from cached pages.
+	function requestPrivate(settings, action, done, body, options) {
+		if (!settings.nonce) {
+			return;
+		}
+		var url = wcAjaxUrl(settings.homeUrl, 'hardal_analytics_' + action, {});
+		function send(retried) {
+			var fields = (body ? body + '&' : '') + 'nonce=' + encodeURIComponent(settings.nonce);
+			return requestJson(settings.fetch, url, done, fields, function (error) {
+				if (error.code !== 'invalid_nonce') {
+					return;
+				}
+				if (error.nonce) {
+					settings.nonce = error.nonce;
+					if (!retried) {
+						return send(true);
+					}
+				}
+				if (options && options.onInvalidNonce) {
+					options.onInvalidNonce();
+				}
+			}, options && options.keepalive);
+		}
+		return send(false);
+	}
+
 	function hasClass(classes, name) {
 		return new RegExp('(?:^|\\s)' + name + '(?:\\s|$)').test(classes);
 	}
@@ -493,29 +519,23 @@
 		settings.fetch = settings.fetch || (win.fetch && win.fetch.bind(win));
 		settings.homeUrl = settings.homeUrl || attr(script, 'data-hardal-home') || homeUrl(doc);
 		settings.products = page.products || {};
-		var nonce = page.nonce && 'nonce=' + encodeURIComponent(page.nonce);
+		settings.nonce = page.nonce;
 		var scheduled = false;
 		var requests = Promise.resolve();
 		var timers = settings.setInterval ? settings : win;
 		var consentTimer;
 
-		function loadSession(retried) {
-			var url = wcAjaxUrl(settings.homeUrl, 'hardal_analytics_session', {});
-			return requestJson(settings.fetch, url, function (data) {
+		function loadSession() {
+			return requestPrivate(settings, 'session', function (data) {
 				(data.events || []).forEach(function (entry) {
 					queue.enqueue(entry.event, entry.payload);
 				});
-			}, nonce, function (error) {
-				if (!retried && error.code === 'invalid_nonce' && error.nonce) {
-					nonce = 'nonce=' + encodeURIComponent(error.nonce);
-					return loadSession(true);
-				}
 			});
 		}
 
 		// Classic and Blocks can announce the same change in the same turn.
 		function refresh() {
-			if (!nonce || scheduled) {
+			if (!settings.nonce || scheduled) {
 				return;
 			}
 			scheduled = true;
@@ -607,8 +627,7 @@
 			return null;
 		}
 		return function () {
-			var url = wcAjaxUrl(settings.homeUrl, 'hardal_analytics_purchase_sent', {});
-			requestJson(settings.fetch, url, function () {}, body, null, true);
+			requestPrivate(settings, 'purchase_sent', function () {}, body, { keepalive: true });
 		};
 	}
 
@@ -619,7 +638,7 @@
 	 */
 	function watchPendingOrder(win, settings, queue, order) {
 		var body = orderBody(win, order);
-		if (!body) {
+		if (!body || !settings.nonce) {
 			return;
 		}
 		var timers = settings.setInterval ? settings : win;
@@ -640,14 +659,14 @@
 			if (attempts >= limit) {
 				stop();
 			}
-			requestJson(settings.fetch, wcAjaxUrl(settings.homeUrl, 'hardal_analytics_paid_purchase', {}), function (data) {
+			requestPrivate(settings, 'paid_purchase', function (data) {
 				if (paid || data.event !== 'purchase' || !data.payload) {
 					return;
 				}
 				paid = true;
 				stop();
 				queue.enqueue('purchase', data.payload, purchaseSent(win, settings, order));
-			}, body);
+			}, body, { onInvalidNonce: stop });
 		}
 
 		ask();
@@ -822,7 +841,7 @@
 		function update() {
 			var current = ++revision;
 			checkout = null;
-			requestJson(settings.fetch, wcAjaxUrl(settings.homeUrl, 'hardal_analytics_begin_checkout', {}), function (data) {
+			requestPrivate(settings, 'begin_checkout', function (data) {
 				if (current !== revision || !data.payload) {
 					return;
 				}
@@ -832,7 +851,7 @@
 					send(entry.field, entry.value, key, entry.id);
 				});
 				pending = {};
-			}, '');
+			});
 		}
 
 		function choice(target) {

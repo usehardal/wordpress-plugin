@@ -381,7 +381,7 @@ test('a purchase is reported sent only after hrd.track takes it, with the order 
 	assert.equal(requests[0].options.method, 'POST');
 	assert.equal(requests[0].options.keepalive, true);
 	assert.equal(requests[0].options.headers['X-Hardal-Request'], '1');
-	assert.equal(requests[0].options.body, 'order_id=123&key=wc_order_a%2Bb');
+	assert.equal(requests[0].options.body, 'order_id=123&key=wc_order_a%2Bb&nonce=fresh');
 
 	const plain = storefront({ events: [purchase] });
 	plain.win.location = { pathname: '/checkout/order-received/123/', search: '?key=wc_order_abc' };
@@ -410,7 +410,7 @@ test('a pending order-received page asks for the purchase until it is paid, send
 	assert.equal(requests.length, 1, 'asks once on load');
 	assert.equal(requests[0].search.includes('wc_order'), false);
 	assert.equal(requests[0].options.method, 'POST');
-	assert.equal(requests[0].options.body, 'order_id=123&key=wc_order_a%2Bb');
+	assert.equal(requests[0].options.body, 'order_id=123&key=wc_order_a%2Bb&nonce=fresh');
 	scheduler.tick();
 	await settle();
 	assert.equal(requests.length, 2);
@@ -421,11 +421,98 @@ test('a pending order-received page asks for the purchase until it is paid, send
 	await settle();
 	assert.deepEqual(tracked, [['purchase', purchase]]);
 	assert.deepEqual(requests.slice(2).map(url => url.searchParams.get('wc-ajax')), ['hardal_analytics_paid_purchase', 'hardal_analytics_purchase_sent']);
-	assert.equal(requests[3].options.body, 'order_id=123&key=wc_order_a%2Bb');
+	assert.equal(requests[3].options.body, 'order_id=123&key=wc_order_a%2Bb&nonce=fresh');
 	scheduler.tick();
 	await settle();
 	assert.equal(requests.length, 4, 'stops asking once paid');
 	assert.equal(tracked.length, 1);
+});
+
+test('paid purchase and its keepalive report each retry once and share the refreshed nonce with cart requests', async () => {
+	const { win, doc, requests, tracked, jquery } = storefront({ pending_order: 123 });
+	const scheduler = createScheduler();
+	win.location = { search: '?key=wc_order_a%2Bb' };
+	const fetch = win.fetch.bind(win);
+	win.fetch = async (url, options) => {
+		const result = await fetch(url, options);
+		if (requests.length === 2) return { success: true, data: { event: 'purchase', payload: { transaction_id: '123' } } };
+		if (requests.length > 4) return result;
+		return { success: false, data: { code: 'invalid_nonce', nonce: 'new+' + requests.length } };
+	};
+	mount(win, doc, scheduler);
+	await settle();
+	scheduler.tick();
+	await settle();
+	assert.deepEqual(tracked, [['purchase', { transaction_id: '123' }]]);
+	assert.deepEqual(requests.map(url => url.searchParams.get('wc-ajax')), [
+		'hardal_analytics_paid_purchase', 'hardal_analytics_paid_purchase',
+		'hardal_analytics_purchase_sent', 'hardal_analytics_purchase_sent'
+	]);
+	assert.deepEqual(requests.map(url => url.options.body), ['fresh', 'new%2B1', 'new%2B1', 'new%2B3']
+		.map(nonce => 'order_id=123&key=wc_order_a%2Bb&nonce=' + nonce));
+	assert.ok(requests.slice(2).every(url => url.options.keepalive));
+	jquery.added_to_cart();
+	await settle();
+	assert.equal(requests[4].options.body, 'nonce=new%2B4');
+});
+
+test('payment polling stops when a nonce is unavailable or rejected twice', async () => {
+	for (const nonce of ['', 'replacement']) {
+		const { win, doc, requests } = storefront({ pending_order: 123 });
+		const scheduler = createScheduler();
+		win.location = { search: '?key=wc_order_abc' };
+		const fetch = win.fetch.bind(win);
+		win.fetch = async (url, options) => {
+			const result = await fetch(url, options);
+			if (requests.length > 2) return result;
+			return { success: false, data: { code: 'invalid_nonce', nonce } };
+		};
+		mount(win, doc, scheduler);
+		await settle();
+		scheduler.tick();
+		await settle();
+		assert.equal(requests.length, nonce ? 2 : 1);
+		assert.equal(scheduler.size, 0);
+	}
+});
+
+test('checkout refresh retries once with the new nonce and stops on a second rejection', async () => {
+	const { win, doc, jquery, requests } = storefront();
+	doc.body.className = 'woocommerce-checkout';
+	const fetch = win.fetch.bind(win);
+	win.fetch = async (url, options) => {
+		const result = await fetch(url, options);
+		if (requests.length > 3) return result;
+		return { success: false, data: { code: 'invalid_nonce', nonce: 'checkout+' + requests.length } };
+	};
+	mount(win, doc);
+	jquery.applied_coupon_in_checkout();
+	jquery.updated_checkout();
+	await settle();
+	assert.deepEqual(requests.map(url => url.options.body), ['nonce=fresh', 'nonce=checkout%2B1']);
+	assert.ok(requests.every(url => url.searchParams.get('wc-ajax') === 'hardal_analytics_begin_checkout' && url.options.method === 'POST'));
+});
+
+test('a cached page without a nonce starts no private requests or payment polling', async () => {
+	for (const page of [
+		{ pending_order: 123 },
+		{ order: 123, events: [{ event: 'purchase', payload: { transaction_id: '123' } }] },
+		{ events: [{ event: 'begin_checkout', payload: { items: [{}] } }] }
+	]) {
+		const { win, doc, requests, jquery } = storefront();
+		const scheduler = createScheduler();
+		win.location = { search: '?key=wc_order_abc' };
+		doc.currentScript = button({ 'data-hardal-page': JSON.stringify(page) });
+		mount(win, doc, scheduler);
+		if (page.events?.[0].event === 'begin_checkout') {
+			jquery.applied_coupon_in_checkout();
+			jquery.updated_checkout();
+		}
+		scheduler.tick();
+		await settle();
+		assert.deepEqual(requests, []);
+		assert.equal(scheduler.size, 0);
+	}
 });
 
 test('a pending order stops asking after the attempt cap and never asks without the order key', async () => {

@@ -929,6 +929,7 @@ function get_user_meta( $id, $key, $single ) {
 }
 
 function wc_get_order( $id ) {
+	$GLOBALS['hardal_test']['order_reads'][] = $id;
 	return $GLOBALS['hardal_test']['orders'][ $id ] ?? false;
 }
 
@@ -1059,6 +1060,7 @@ hardal_test(
 		hardal_assert_same( '', $order->get_meta( '_hardal_purchase_tracked' ) );
 
 		$sent = static function ( array $fields ) use ( $module ) {
+			$fields['nonce'] = wp_create_nonce( 'hardal_analytics_woocommerce' );
 			$_REQUEST = $fields;
 			$_POST    = $fields;
 			$module->ajax_purchase_sent();
@@ -1135,6 +1137,7 @@ hardal_test(
 		$GLOBALS['hardal_test']['customer'] = 42;
 
 		$ask = static function ( array $fields ) use ( $module ) {
+			$fields['nonce'] = wp_create_nonce( 'hardal_analytics_woocommerce' );
 			$_REQUEST = $fields;
 			$_POST    = $fields;
 			$module->ajax_paid_purchase();
@@ -1496,6 +1499,37 @@ function hardal_test_guest_order() {
 }
 
 hardal_test(
+	'private checkout and purchase requests reject missing and invalid nonces before reading the cart or order',
+	static function () {
+		$module = new Hardal_Analytics_WooCommerce_Module();
+		$order = hardal_test_guest_order();
+		$order->created = new DateTime( '-30 seconds' );
+		WC()->cart = new class() extends Hardal_Analytics_Test_Cart {
+			public function get_cart() {
+				throw new Hardal_Test_Assertion( 'Read cart before verifying the nonce' );
+			}
+		};
+		$fields = $_REQUEST;
+		foreach ( array( 'ajax_begin_checkout', 'ajax_paid_purchase', 'ajax_purchase_sent' ) as $method ) {
+			foreach ( array( array(), array( 'nonce' => 'expired' ), array( 'nonce' => array() ) ) as $input ) {
+				$_POST = $fields + $input;
+				$_REQUEST = $_POST;
+				unset( $GLOBALS['hardal_test']['error_status'], $GLOBALS['hardal_test']['json'] );
+				$module->$method();
+				$error = $GLOBALS['hardal_test']['json'];
+				hardal_assert_same( 403, $GLOBALS['hardal_test']['error_status'] ?? null, $method );
+				hardal_assert_same( 'invalid_nonce', $error['code'] );
+				hardal_assert_true( wp_verify_nonce( $error['nonce'], 'hardal_analytics_woocommerce' ) );
+				hardal_assert_false( isset( $error['payload'] ) );
+				hardal_assert_true( empty( $GLOBALS['hardal_test']['order_reads'] ) );
+				hardal_assert_same( '', $order->get_meta( '_hardal_purchase_tracked' ) );
+				hardal_assert_same( 0, $order->saved );
+			}
+		}
+	}
+);
+
+hardal_test(
 	'guest purchases require a matching key and a creation date within the filtered order-received grace period',
 	static function () {
 		$module = new Hardal_Analytics_WooCommerce_Module();
@@ -1745,7 +1779,7 @@ hardal_test(
 );
 
 hardal_test(
-	'only cart interactions need a server-rendered nonce',
+	'private commerce interactions share a server-rendered nonce',
 	static function () {
 		hardal_test_set_option( hardal_test_ready_woo_settings() );
 		$module = new Hardal_Analytics_WooCommerce_Module();
