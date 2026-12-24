@@ -53,7 +53,7 @@ hardal_test(
 		hardal_test_set_option( $settings );
 		$GLOBALS['hardal_test']['customer'] = 42;
 		$module = new Hardal_Analytics_WooCommerce_Module();
-		$module->on_logged_in_cookie( '', 0, 0, 42, 'logged_in', wp_get_session_token() );
+		$module->on_logged_in_cookie( '', 0, 0, 42 );
 		$module->on_login( '', (object) array( 'ID' => 42 ) );
 		hardal_assert_false( isset( hardal_test_page( $module )['identify'] ) );
 	}
@@ -81,7 +81,7 @@ hardal_test(
 		$module = new Hardal_Analytics_WooCommerce_Module();
 		$GLOBALS['hardal_test']['customer'] = 42;
 		hardal_assert_false( isset( hardal_test_page( $module )['identify'] ) );
-		$module->on_logged_in_cookie( '', 0, 0, 42, 'logged_in', wp_get_session_token() );
+		$module->on_logged_in_cookie( '', 0, 0, 42 );
 		$module->on_login( '', (object) array( 'ID' => 42 ) );
 		hardal_assert_same( '42', hardal_test_page( $module )['identify']['userId'] );
 		hardal_assert_false( isset( hardal_test_page( $module )['identify'] ) );
@@ -116,7 +116,7 @@ hardal_test(
 		hardal_assert_same( 1, count( $GLOBALS['hardal_test']['transients'] ) );
 		hardal_assert_false( isset( hardal_test_page( $module )['identify'] ) );
 		$GLOBALS['hardal_test']['customer'] = 81;
-		$module->on_logged_in_cookie( '', 0, 0, 81, 'logged_in', wp_get_session_token() );
+		$module->on_logged_in_cookie( '', 0, 0, 81 );
 		$module->protect_page();
 		hardal_assert_true( $GLOBALS['hardal_test']['nocache'] );
 		hardal_assert_same( '81', hardal_test_page( $module )['identify']['userId'] );
